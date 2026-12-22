@@ -79,6 +79,8 @@
 
       <section id="conditions-panel" class="conditions" hidden aria-label="当前气象条件"></section>
 
+      <section id="public-environment" class="public-environment" hidden aria-label="公共环境数据与通用参考"></section>
+
       <section id="region-facts" class="region-facts" hidden aria-label="地区参数口径"></section>
 
       <section id="forecast-panel" class="forecast" hidden aria-label="未来 7 天预报"></section>
@@ -96,8 +98,8 @@
     <footer class="footer">
       <div class="footer__inner">
         <p class="disclaimer">
-          <strong>免责声明</strong>：本站建议由公开气象与土壤模式数据自动生成，作物与地区参数为经验整理值，
-          仅供参考，不构成专业农艺指导，不能替代实地查勘、土壤检测与当地植保/农技部门的意见。
+          <strong>免责声明</strong>：本站整理公开气象、空气质量与预警信息，并提供通用农事参考；数据含数值模式估算，作物与地区参数为经验整理值，
+          不构成面向个人或具体地块的诊断，也不替代实地查勘、土壤检测及当地植保/农技部门意见。
           请结合田间实际情况判断后使用。
         </p>
 
@@ -106,7 +108,7 @@
           <p>
             本站不设账号、不使用追踪 Cookie，也不收集个人身份信息。<br />
             默认情况下，服务端读取 Cloudflare 提供的访问者 IP 粗定位信息（省/市与经纬度，精度约城市级），
-            仅用于判断所在省份、向气象数据源请求对应位置的天气；该信息不会被写入数据库或用于其他用途。<br />
+            仅用于判断所在省份、向气象数据源请求对应位置的天气与空气质量；该信息不会被写入数据库或用于其他用途。<br />
             点“使用本机定位”时，位置由你的浏览器直接提供（精度可达几十米，坐标系为 WGS84），
             需要你在浏览器里授权；拒绝授权不影响使用，只是退回网络定位。该坐标仅在本次请求中发往本站服务端用于取数。<br />
             你手动选择的城市只保存在本机浏览器的 localStorage 中，点“切换城市 → 使用网络位置”
@@ -123,6 +125,8 @@
           数据来源 <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（CC BY 4.0）
           · 官方预警
           <a href="https://www.nmc.cn/publish/alarm.html" target="_blank" rel="noopener">中央气象台预警信号</a>
+          · 空气质量
+          <a href="https://open-meteo.com/en/docs/air-quality-api" target="_blank" rel="noopener">Open-Meteo Air Quality API</a>
           · 地区反查
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 贡献者</a>
           · 作物与地区参数按公开统计与区划资料经验整理 · 本站为非商业用途

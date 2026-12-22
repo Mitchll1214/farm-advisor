@@ -131,6 +131,8 @@ export function buildCurrentConditions(ctx: AdvisoryContext): CurrentConditions 
     cloudCover: numOrNull(hourly.cloudCover[index], 0),
     vpd: numOrNull(hourly.vpd[index], 2),
     pressure: numOrNull(hourly.surfacePressure[index], 1),
+    shortwaveRadiation: numOrNull(hourly.shortwaveRadiation[index], 0),
+    uvIndex: numOrNull(hourly.uvIndex[index], 1),
     leafWetness: numOrNull(hourly.leafWetness[index], 0),
     precipProbability: numOrNull(hourly.precipProbability[index], 0),
     soilMoisture: isValid(soilMoisture) ? round(soilMoisture * 100, 1) : null,

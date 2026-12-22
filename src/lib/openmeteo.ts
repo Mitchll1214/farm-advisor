@@ -37,6 +37,8 @@ const FULL_HOURLY = [
   "leaf_wetness_probability",
   "vapour_pressure_deficit",
   "surface_pressure",
+  "shortwave_radiation",
+  "uv_index",
 ];
 
 /**
@@ -61,6 +63,8 @@ const EXTENDED_HOURLY = [
   "soil_temperature_6cm",
   "cloud_cover",
   "surface_pressure",
+  "shortwave_radiation",
+  "uv_index",
 ];
 
 const FULL_DAILY = [
@@ -265,6 +269,8 @@ function normalize(
     leafWetness: column(hourlyRaw, "leaf_wetness_probability", hourlyLength),
     vpd: column(hourlyRaw, "vapour_pressure_deficit", hourlyLength),
     surfacePressure: column(hourlyRaw, "surface_pressure", hourlyLength),
+    shortwaveRadiation: column(hourlyRaw, "shortwave_radiation", hourlyLength),
+    uvIndex: column(hourlyRaw, "uv_index", hourlyLength),
   };
 
   const daily: DailySeries = {

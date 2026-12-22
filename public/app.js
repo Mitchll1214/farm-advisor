@@ -29,6 +29,7 @@ const els = {
   sowingClear: document.getElementById("sowing-clear"),
   summary: document.getElementById("summary-panel"),
   alerts: document.getElementById("alerts-panel"),
+  publicEnvironment: document.getElementById("public-environment"),
   conditions: document.getElementById("conditions-panel"),
   regionFacts: document.getElementById("region-facts"),
   forecastPanel: document.getElementById("forecast-panel"),
@@ -212,6 +213,7 @@ function render(data) {
   renderSummary(data);
   renderAlerts(data);
   renderConditions(data);
+  renderPublicEnvironment(data);
   renderRegionFacts(data);
   renderForecast(data);
   renderNotices(data);
@@ -233,6 +235,10 @@ function renderFailure(data) {
   if (els.alerts) {
     els.alerts.hidden = true;
     els.alerts.replaceChildren();
+  }
+  if (els.publicEnvironment) {
+    els.publicEnvironment.hidden = true;
+    els.publicEnvironment.replaceChildren();
   }
   els.conditions.hidden = true;
   els.regionFacts.hidden = true;
@@ -752,6 +758,45 @@ function renderForecast(data) {
   els.forecastPanel.hidden = false;
 }
 
+function renderPublicEnvironment(data) {
+  const panel = els.publicEnvironment;
+  if (!panel) return;
+  const air = data.airQuality && typeof data.airQuality === "object" ? data.airQuality : null;
+  const head = el("div", "public-environment__head");
+  head.append(el("h2", "public-environment__title", "公共环境与通用农事参考"));
+  head.append(el("span", "public-environment__hint", "模式估算 / 公开信息，非田间实测或个体诊断"));
+
+  const grid = el("div", "public-environment__grid");
+  const aqi = air && typeof air.europeanAqi === "number" ? air.europeanAqi : null;
+  const aqiText = air?.error ? "暂不可用" : aqi === null ? "—" : `${Math.round(aqi)}（${aqi <= 20 ? "较好" : aqi <= 40 ? "一般" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差"}）`;
+  const items = [
+    ["欧洲空气质量指数", aqiText],
+    ["PM₂.₅", air && !air.error ? formatValue(air.pm25, "μg/m³", 1) : "—"],
+    ["PM₁₀", air && !air.error ? formatValue(air.pm10, "μg/m³", 1) : "—"],
+    ["臭氧 O₃", air && !air.error ? formatValue(air.ozone, "μg/m³", 1) : "—"],
+    ["二氧化氮 NO₂", air && !air.error ? formatValue(air.nitrogenDioxide, "μg/m³", 1) : "—"],
+  ];
+  for (const [label, value] of items) {
+    const box = el("div", "public-environment__item");
+    box.append(el("span", "public-environment__label", label), el("strong", "public-environment__value", value));
+    grid.append(box);
+  }
+
+  const guidance = el("ul", "public-environment__guidance");
+  [
+    "高温少雨时可在清晨或傍晚巡田，关注作物萎蔫与表层失水；灌溉应结合根区墒情和当地水源条件。",
+    "降雨或叶面长时间潮湿后，可加强病斑巡查；是否防治及用药须以当地植保部门和农药标签为准。",
+    "大风、强降雨、霜冻等过程前后，优先核对中央气象台预警原文并检查田间设施。",
+  ].map((text) => guidance.append(el("li", undefined, text)));
+
+  const foot = el("p", "public-environment__note");
+  foot.textContent = air?.error
+    ? `空气质量接口暂不可用（${air.error}）；缺测不代表空气质量良好。指数及污染物为 Open-Meteo 模式估算，不是当地监测站实测；农事提示为通用信息，不构成针对个人、地块或作物的诊断。`
+    : `空气质量更新时间：${air?.time || "—"}。空气质量采用 Open-Meteo 模式估算，不是当地监测站实测；农事提示为通用信息，不构成针对个人、地块或作物的诊断。`;
+  panel.replaceChildren(head, grid, guidance, foot);
+  panel.hidden = false;
+}
+
 function renderConditions(data) {
   const current = data.current || {};
 
@@ -784,6 +829,8 @@ function renderConditions(data) {
     ["云量", formatValue(current.cloudCover, "%", 0)],
     ["饱和水汽压差", formatValue(current.vpd, "kPa", 2)],
     ["地面气压", formatValue(current.pressure, "hPa", 1)],
+    ["短波辐射", formatValue(current.shortwaveRadiation, "W/m²", 0)],
+    ["紫外线指数", formatValue(current.uvIndex, "", 1)],
     ["叶面湿润概率", formatValue(current.leafWetness, "%", 0)],
     ["根区土壤湿度", formatValue(current.soilMoisture, "%", 1)],
     ["土壤温度 6cm", formatValue(current.soilTemperature, "℃", 1)],
@@ -890,6 +937,8 @@ const VARIABLE_LABELS = {
   leaf_wetness_probability: "叶面湿润概率",
   vapour_pressure_deficit: "饱和水汽压差 VPD",
   surface_pressure: "地面气压",
+  shortwave_radiation: "向下短波辐射",
+  uv_index: "紫外线指数",
   temperature_2m_max: "最高气温",
   temperature_2m_min: "最低气温",
   precipitation_sum: "日降水量",
@@ -938,6 +987,8 @@ function renderSources(data) {
 
   const facts = [
     ["气象与土壤数据", `${source.weather || "Open-Meteo"}（${source.license || "CC BY 4.0"}）`],
+    ["空气质量数据", "Open-Meteo Air Quality API（模式估算，非监测站实测）"],
+    ["官方灾害预警", "中央气象台公开预警列表及官方原文"],
     ["本次取数方式", source.cache === "HIT" ? "命中 1 小时缓存" : "实时请求上游接口"],
     ["变量完整度", TIER_LABELS[source.variableTier] || source.variableTier || "—"],
     ["地区反查", "OpenStreetMap（Nominatim / Photon）"],

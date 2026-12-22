@@ -30,6 +30,7 @@ import { reverseRegion } from "../../src/lib/reverseGeo";
 import type { CacheLike, PagesContext } from "../../src/lib/http";
 import { getDefaultCache, jsonResponse, parseCoord, readCfGeo, sanitizeText } from "../../src/lib/http";
 import { fetchWeather, WeatherError } from "../../src/lib/openmeteo";
+import { fetchAirQuality } from "../../src/lib/airQuality";
 import { fetchAlerts } from "../../src/lib/alerts";
 import type {
   AdviceCard,
@@ -38,6 +39,7 @@ import type {
   AdvisorySummary,
   AdvisorySuccess,
   AlertBundle,
+  AirQualityData,
   CropProfile,
   CropSelection,
   CurrentConditions,
@@ -50,7 +52,7 @@ import type {
 import { round } from "../../src/lib/util";
 
 /** 缓存版本：调整响应结构或决策逻辑时递增，即可让旧缓存立即失效。 */
-const CACHE_VERSION = "v8";
+const CACHE_VERSION = "v9";
 const CACHE_TTL_SECONDS = 3600;
 /** 仅用于 Cache API 的内部 key，不对外暴露。 */
 const CACHE_HOST = "https://advisony.internal";
@@ -190,6 +192,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     cache,
     waitUntil: (promise) => context.waitUntil(promise),
   });
+  // 空气质量是独立公共参考数据；与主气象请求并行，失败时由客户端返回 error，不阻断主建议。
+  const airQualityPromise = fetchAirQuality(lat, lon);
 
   // 4. 缓存：同一坐标格网（2 位小数）+ 同一作物 + 同一地区 + 同一选取方式 + 同一播种日期 + 同一小时。
   const hourBucket = Math.floor(Date.now() / 3_600_000);
@@ -204,12 +208,14 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       // 预警不随主缓存体返回：它的 local/region 分级依赖本次请求的参考地名，
       // 但省维度的数据本身在 alerts.ts 内部按 10 分钟缓存，重复调用不会重复抓取。
       const alerts = await alertsPromise;
+      const airQuality = await airQualityPromise;
       return respond(
         cached,
         { ...locationBase, timezone: cached.timezone },
         "HIT",
         clientHeaders,
         alerts,
+        airQuality,
       );
     }
   }
@@ -287,7 +293,8 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   }
 
   const alerts = await alertsPromise;
-  return respond(bundle, location, "MISS", clientHeaders, alerts);
+  const airQuality = await airQualityPromise;
+  return respond(bundle, location, "MISS", clientHeaders, alerts, airQuality);
 }
 
 /**
@@ -525,6 +532,7 @@ function respond(
   cacheState: "HIT" | "MISS",
   clientHeaders: Record<string, string>,
   alerts: AlertBundle | null,
+  airQuality: AirQualityData,
 ): Response {
   const payload: AdvisorySuccess = {
     ok: true,
@@ -548,6 +556,7 @@ function respond(
       license: "CC BY 4.0",
     },
     alerts,
+    airQuality,
   };
 
   return jsonResponse(payload, {

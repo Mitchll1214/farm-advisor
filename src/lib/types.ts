@@ -82,8 +82,12 @@ export interface HourlySeries {
   leafWetness: number[];
   /** 饱和水汽压差 kPa，缺失为 NaN。 */
   vpd: number[];
-  /** 地面气压 hPa，缺失为 NaN。用于判断逆温（静稳）条件，影响喷洒飘移与霜冻。 */
+  /** 地面气压 hPa：气压梯度小的静稳天气易形成逆温，不利于喷洒扩散。 */
   surfacePressure: number[];
+  /** 向下短波辐射 W/m²。 */
+  shortwaveRadiation: number[];
+  /** 紫外线指数。 */
+  uvIndex: number[];
 }
 
 /** Open-Meteo daily 变量规范化结果。缺失值一律为 NaN。 */
@@ -390,6 +394,10 @@ export interface CurrentConditions {
   vpd: number | null;
   /** 地面气压 hPa：气压梯度小的静稳天气易形成逆温，不利于喷洒扩散。 */
   pressure: number | null;
+  /** 向下短波辐射 W/m²，来自数值天气模式。 */
+  shortwaveRadiation: number | null;
+  /** 紫外线指数，来自数值天气模式。 */
+  uvIndex: number | null;
   /** 叶面湿润概率 %。 */
   leafWetness: number | null;
   /** 当前小时降水概率 %。 */
@@ -403,6 +411,20 @@ export interface CurrentConditions {
   /** 今日日出/日落（本地 "HH:MM"）；缺失为 null。 */
   sunrise: string | null;
   sunset: string | null;
+}
+
+export interface AirQualityData {
+  source: string;
+  fetchedAt: string;
+  time: string | null;
+  europeanAqi: number | null;
+  usAqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+  ozone: number | null;
+  nitrogenDioxide: number | null;
+  /** null 表示取数成功；非 null 表示不可用，不能解读为零或优良。 */
+  error: string | null;
 }
 
 /* ==========================================================================
@@ -508,6 +530,8 @@ export interface AdvisorySuccess {
    * 由 error 字段说明原因 —— 前端据此区分「没有预警」与「没查到」。
    */
   alerts: AlertBundle | null;
+  /** 公共空气质量模式数据；上游失败时保留对象并由 error 说明，不影响主建议。 */
+  airQuality: AirQualityData;
 }
 
 export interface AdvisoryFailure {

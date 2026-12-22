@@ -196,7 +196,7 @@ Pages Function  functions/api/advisony.ts
    └─ 8 响应   中文建议卡片 JSON（含 region、selection 与物候依据）+ 官方预警信号，并写回缓存
 ```
 
-气象与土壤数据来自 **Open-Meteo**（Forecast API 与 Geocoding API）：逐时气温/湿度/风速/降水/ET₀、0–81 cm 分层土壤湿度、叶面湿润概率与 VPD。官方预警信号来自 **中央气象台**（`www.nmc.cn` 的公开预警列表接口，免密钥；详情链接指向其预警页原文）。地区反查使用 **OpenStreetMap** 的两个免费服务（Nominatim 为主、Photon 为备，页面页脚保留 OSM 署名）。除此之外没有其它外部服务。
+气象与土壤数据来自 **Open-Meteo Forecast API**（免费层，CC BY 4.0）：逐时气象、短波辐射、紫外线、0–81 cm 分层土壤湿度与 ET₀。空气质量来自 **Open-Meteo Air Quality API**（欧洲 AQI、PM₂.₅、PM₁₀、臭氧与二氧化氮；属于模式估算，不是监测站实测）。官方预警来自 **中央气象台**（`www.nmc.cn` 的公开预警列表接口，免密钥）。地区反查使用 **OpenStreetMap**（Nominatim / Photon）。页面可按地点展示公开环境数据与通用参考；不设账号、不保存服务端用户档案、不建立个人画像，也不提供个人诊断。
 
 > 关于农业气象灾害专业产品：中国气象数据网的农业气象指数、国家级农业气象灾害指数库与「农灾警」小程序，均**没有公开免密钥的程序化接口**（需业务账号或为微信小程序形态），因此本项目接入的是**中央气象台公开的预警信号**——同样由气象部门发布、带官方四色等级，但它是气象灾害预警，不等同于「水稻高温热害」「冬小麦干热风」这类专项农业气象灾害指标。页面如实标明来源，不把前者表述成后者。
 
@@ -208,8 +208,9 @@ Pages Function  functions/api/advisony.ts
 | --- | --- | --- |
 | Pages 静态资源 | 无限 | 单页 + CSS + JS，无外部依赖 |
 | Pages Functions | 100,000 请求/天 | 仅 `/api/advisony`、`/api/crops` 与 `/api/geocode` |
-| Open-Meteo | 10,000 调用/天 | 缓存 1 小时 + 边缘 `cacheTtl` 600 秒；有播种期时 `past_days=92`，其余情况 14 天 |
-| 中央气象台预警接口 | 公开、免密钥 | 全国约 900 条在效信号分 5 页并发抓取（实测 < 0.5 s），按「省份 + 10 分钟」缓存；仅在已识别省份时请求 |
+| Open-Meteo Forecast API | 免费非商业层 | 主天气请求按 1 小时应用缓存；上游边缘缓存 600 秒 |
+| Open-Meteo Air Quality API | 免费非商业层 | 每次响应独立取 AQI / 污染物，失败不阻断主天气结果；上游边缘缓存 600 秒 |
+| 中央气象台预警接口 | 公开、免密钥 | 全国预警分页抓取，按省份 + 10 分钟缓存 |
 | KV / D1 | — | **不使用**，缓存只用运行时 Cache API |
 
 - 缓存 key 为 `作物 + 自动/手动 + 省份 + 定位来源 + 播种日期 + 纬度(2 位小数) + 经度(2 位小数) + 小时分桶`，同一格网内同一作物、同一选取方式、同一播种期的用户共享同一份**决策结果**。作物目录 `/api/crops` 单独缓存 24 小时。
@@ -327,6 +328,13 @@ Pages Function  functions/api/advisony.ts
         "title": "山东省气象台发布海上大风黄色预警",
         "url": "https://www.nmc.cn/publish/alarm/37000041600000_20260920064800.html" }
     ]
+  },
+  "airQuality": {
+    "source": "Open-Meteo Air Quality API",
+    "time": "2026-09-20T14:00",
+    "europeanAqi": 24.5, "usAqi": 31,
+    "pm25": 5.2, "pm10": 8.1, "ozone": 62.0, "nitrogenDioxide": 4.8,
+    "error": null
   }
 }
 ```
