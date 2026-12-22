@@ -27,6 +27,7 @@ const els = {
   phenoBar: document.getElementById("pheno-bar"),
   sowingDate: document.getElementById("sowing-date"),
   sowingClear: document.getElementById("sowing-clear"),
+  tabs: document.getElementById("tabs"),
   summary: document.getElementById("summary-panel"),
   alerts: document.getElementById("alerts-panel"),
   publicEnvironment: document.getElementById("public-environment"),
@@ -56,6 +57,8 @@ const state = {
   sowing: readStoredSowing(),
   loading: false,
   data: null,
+  /** 当前激活的功能页签 id；null 表示尚未初始化（首次渲染时自动落位）。 */
+  activeTab: null,
 };
 
 /** /api/crops 返回的作物目录与元数据（用于分组与多年生判断）。 */
@@ -218,6 +221,7 @@ function render(data) {
   renderForecast(data);
   renderNotices(data);
   renderSources(data);
+  syncTabs(data);
   const focusId = data.summary && typeof data.summary.focusId === "string" ? data.summary.focusId : "";
   els.cards.replaceChildren(
     ...(Array.isArray(data.cards) ? data.cards.map((card) => renderCard(card, focusId)) : []),
@@ -232,6 +236,13 @@ function renderFailure(data) {
   }
 
   els.summary.hidden = true;
+  if (els.tabs) {
+    els.tabs.hidden = true;
+    for (const item of TABS) {
+      const panel = document.getElementById(item.panel);
+      if (panel) panel.hidden = true;
+    }
+  }
   if (els.alerts) {
     els.alerts.hidden = true;
     els.alerts.replaceChildren();
@@ -527,13 +538,13 @@ function renderAlerts(data) {
   panel.append(list);
 
   const foot = el("p", "alerts__note");
-  const total = typeof alerts.nationalCount === "number" ? `（全国在效 ${alerts.nationalCount} 条）` : "";
   const at = alerts.fetchedAt ? formatDateTime(alerts.fetchedAt) : "—";
-  foot.append(
-    document.createTextNode(
-      `数据来自${alerts.source || "中央气象台预警接口"}${total}，抓取于 ${at}；按“覆盖本地 → 全省 → 同省参考”排序。`,
-    ),
-  );
+  let note = `数据来自${alerts.source || "中央气象台预警接口"}，抓取于 ${at}；按“覆盖本地 → 全省 → 同省参考”排序。`;
+  // 省内总数多于实际展示时（同省参考限流），说明“其余几条”的去向，避免与角标/标题数字对不上。
+  if (typeof alerts.provinceCount === "number" && alerts.provinceCount > items.length) {
+    note += ` 本省在效共 ${alerts.provinceCount} 条，此处按相关性只列前 ${items.length} 条，其余为同省其它市县信号。`;
+  }
+  foot.append(document.createTextNode(note));
   panel.append(foot);
 }
 
@@ -758,6 +769,35 @@ function renderForecast(data) {
   els.forecastPanel.hidden = false;
 }
 
+/**
+ * 污染物浓度 → 对照 GB 3095—2012《环境空气质量标准》的参考分级。
+ * 一级限值适用于农业区等敏感区域，二级为一般区域；模式值与限值比较只作参考。
+ * 分级结果同时带文字说明，不依赖颜色传递信息。
+ */
+const GB3095_LIMITS = {
+  pm25: { name: "PM₂.₅", grade1: 15, grade2: 35, note: "24 小时平均" },
+  pm10: { name: "PM₁₀", grade1: 50, grade2: 150, note: "24 小时平均" },
+  ozone: { name: "臭氧 O₃", grade1: 100, grade2: 160, note: "8 小时滑动平均" },
+  nitrogenDioxide: { name: "二氧化氮 NO₂", grade1: 40, grade2: 80, note: "24 小时平均" },
+};
+
+/** 按限值给出参考档位文字；缺测返回 null。 */
+function gb3095Level(value, limits) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value <= limits.grade1) return "低于一级限值";
+  if (value <= limits.grade2) return "一级与二级之间";
+  return "超过二级限值";
+}
+
+/** 污染物展示行：浓度 + GB 3095 参考档位。 */
+function pollutantRow(air, key) {
+  const limits = GB3095_LIMITS[key];
+  const value = air && !air.error ? formatValue(air[key], "μg/m³", 1) : "—";
+  const level = air && !air.error ? gb3095Level(air[key], limits) : null;
+  const note = level ? `GB 3095：${level}` : "—";
+  return [`${limits.name}（${limits.note}）`, `${value} · ${note}`];
+}
+
 function renderPublicEnvironment(data) {
   const panel = els.publicEnvironment;
   if (!panel) return;
@@ -770,11 +810,11 @@ function renderPublicEnvironment(data) {
   const aqi = air && typeof air.europeanAqi === "number" ? air.europeanAqi : null;
   const aqiText = air?.error ? "暂不可用" : aqi === null ? "—" : `${Math.round(aqi)}（${aqi <= 20 ? "较好" : aqi <= 40 ? "一般" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差"}）`;
   const items = [
-    ["欧洲空气质量指数", aqiText],
-    ["PM₂.₅", air && !air.error ? formatValue(air.pm25, "μg/m³", 1) : "—"],
-    ["PM₁₀", air && !air.error ? formatValue(air.pm10, "μg/m³", 1) : "—"],
-    ["臭氧 O₃", air && !air.error ? formatValue(air.ozone, "μg/m³", 1) : "—"],
-    ["二氧化氮 NO₂", air && !air.error ? formatValue(air.nitrogenDioxide, "μg/m³", 1) : "—"],
+    pollutantRow(air, "pm25"),
+    pollutantRow(air, "pm10"),
+    pollutantRow(air, "ozone"),
+    pollutantRow(air, "nitrogenDioxide"),
+    ["欧洲 AQI（参考体系不同）", aqiText],
   ];
   for (const [label, value] of items) {
     const box = el("div", "public-environment__item");
@@ -784,15 +824,18 @@ function renderPublicEnvironment(data) {
 
   const guidance = el("ul", "public-environment__guidance");
   [
-    "高温少雨时可在清晨或傍晚巡田，关注作物萎蔫与表层失水；灌溉应结合根区墒情和当地水源条件。",
+    "O₃ 超过 GB 3095 二级限值（160 μg/m³）时，午后辐射强、光化学反应活跃，建议避开午后时段进行喷药等精细作业。",
+    "PM₂.₅ / PM₁₀ 超过二级限值的静稳霾天，喷药飘移扩散差，且农膜覆盖与大棚揭盖时机都会受能见度影响；建议择时作业并做好个人呼吸防护。",
     "降雨或叶面长时间潮湿后，可加强病斑巡查；是否防治及用药须以当地植保部门和农药标签为准。",
     "大风、强降雨、霜冻等过程前后，优先核对中央气象台预警原文并检查田间设施。",
   ].map((text) => guidance.append(el("li", undefined, text)));
 
   const foot = el("p", "public-environment__note");
+  const aqiNote =
+    "AQI 采用欧洲 EAQI 体系，与中国 HJ 633（AQI）分档不同，仅作横向参考；浓度档位按 GB 3095—2012 判读。";
   foot.textContent = air?.error
-    ? `空气质量接口暂不可用（${air.error}）；缺测不代表空气质量良好。指数及污染物为 Open-Meteo 模式估算，不是当地监测站实测；农事提示为通用信息，不构成针对个人、地块或作物的诊断。`
-    : `空气质量更新时间：${air?.time || "—"}。空气质量采用 Open-Meteo 模式估算，不是当地监测站实测；农事提示为通用信息，不构成针对个人、地块或作物的诊断。`;
+    ? `空气质量接口暂不可用（${air.error}）；缺测不代表空气质量良好。污染物为 Open-Meteo 模式估算（点位近似），非当地监测站实测，实际空气质量以生态环境部门发布为准。农事提示为通用参考，不构成针对个人、地块或作物的诊断。`
+    : `空气质量更新时间：${air?.time || "—"}。${aqiNote}污染物为 Open-Meteo 模式估算（点位近似，与中国环境监测总站城市站点实测可能存在偏差）；实际空气质量以生态环境部门发布为准。农事提示为通用参考，不构成针对个人、地块或作物的诊断。`;
   panel.replaceChildren(head, grid, guidance, foot);
   panel.hidden = false;
 }
@@ -1228,6 +1271,108 @@ function handleDeviceError(error) {
 
 /* ---------- 交互绑定 ---------- */
 
+/* 页签定义：顺序即重要性与精准度排序 —— 官方判定 → 本站建议 → 逐时实况 → 逐日趋势 → 环境参考。 */
+const TABS = [
+  { id: "alerts", tab: "tab-alerts", panel: "tabpanel-alerts" },
+  { id: "advice", tab: "tab-advice", panel: "tabpanel-advice" },
+  { id: "conditions", tab: "tab-conditions", panel: "tabpanel-conditions" },
+  { id: "forecast", tab: "tab-forecast", panel: "tabpanel-forecast" },
+  { id: "environment", tab: "tab-environment", panel: "tabpanel-environment" },
+];
+
+function setupTabs() {
+  if (!els.tabs) return;
+  els.tabs.addEventListener("click", (event) => {
+    const button = event.target.closest(".tab");
+    if (!button || button.disabled) return;
+    activateTab(button.dataset.tab);
+  });
+  els.tabs.addEventListener("keydown", (event) => {
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    const buttons = [...els.tabs.querySelectorAll(".tab:not([disabled])")];
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(els.tabs.querySelector(`[data-tab="${state.activeTab}"]`));
+    let next;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = buttons.length - 1;
+    else {
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      next = (current + delta + buttons.length) % buttons.length;
+    }
+    buttons[next].focus();
+    activateTab(buttons[next].dataset.tab);
+  });
+}
+
+/** 激活指定页签；tabId 缺省时保持当前激活项。 */
+function activateTab(tabId) {
+  const target = TABS.find((item) => item.id === tabId);
+  if (!target) return;
+  state.activeTab = target.id;
+  for (const item of TABS) {
+    const button = document.getElementById(item.tab);
+    const panel = document.getElementById(item.panel);
+    if (!button || !panel) continue;
+    const active = item.id === target.id;
+    button.setAttribute("aria-selected", active ? "true" : "false");
+    panel.hidden = !active;
+  }
+}
+
+/** 渲染完成后刷新页签可用性与角标：无数据的页签禁用，预警页签显示本地信号数。 */
+function syncTabs(data) {
+  if (!els.tabs) return;
+  const alerts = data && data.alerts ? data.alerts : null;
+  const alertItems = alerts && Array.isArray(alerts.items) ? alerts.items.length : 0;
+  const cards = data && Array.isArray(data.cards) ? data.cards.length : 0;
+  const forecast = data && Array.isArray(data.forecast) ? data.forecast.length : 0;
+  const hasConditions = !!(data && data.current && data.current.timeLabel);
+  const air = data && data.airQuality ? data.airQuality : null;
+  const hasEnvironment = !!(air && (air.error || typeof air.europeanAqi === "number"));
+
+  const availability = {
+    // 预警面板在「确认无信号」时也有内容（空态说明），只有 alerts 为 null（未识别省份）才无内容
+    alerts: !!alerts,
+    advice: cards > 0,
+    conditions: hasConditions,
+    forecast: forecast > 0,
+    environment: hasEnvironment,
+  };
+
+  for (const item of TABS) {
+    const button = document.getElementById(item.tab);
+    if (!button) continue;
+    if (!button.dataset.tab) button.dataset.tab = item.id;
+    // 有数据的页签恢复可用并更新 aria-disabled
+    if (availability[item.id]) {
+      button.disabled = false;
+      button.setAttribute("aria-disabled", "false");
+    } else {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+    }
+    // 预警角标：只显示与请求者参考地相关的本地/省级信号数，不显示全国总数
+    const badge = button.querySelector(".tab__badge");
+    if (item.id === "alerts") {
+      if (badge) badge.remove();
+      if (alertItems > 0) {
+        const count = el("span", "tab__badge", String(alertItems));
+        button.append(count);
+      }
+    }
+  }
+
+  els.tabs.hidden = false;
+
+  // 初次渲染时若激活页签为空壳，自动切到第一个有数据的页签
+  if (!state.activeTab || !availability[state.activeTab]) {
+    const first = TABS.find((item) => availability[item.id]);
+    if (first) activateTab(first.id);
+  }
+}
+
 function showToast(message) {
   els.toast.textContent = message;
   els.toast.hidden = false;
@@ -1238,6 +1383,7 @@ function showToast(message) {
 }
 
 function bindEvents() {
+  setupTabs();
   els.refresh.addEventListener("click", () => {
     const elapsed = Date.now() - readStoredNumber(STORAGE_KEYS.lastForce, 0);
     const remaining = FORCE_COOLDOWN_MS - elapsed;

@@ -518,6 +518,112 @@ a {
 }
 
 /* ==========================================================================
+   4.5 · 功能页签（官方预警 → 农事建议 → 田间实况 → 天气趋势 → 环境参考）
+   顺序即数据重要性与精准度排序；无数据的页签禁用而不是隐藏，保持结构稳定。
+   ========================================================================== */
+
+.tabs {
+  position: sticky;
+  top: var(--space-xs);
+  z-index: var(--z-sticky);
+  display: flex;
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border: var(--rule-hair) solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  box-shadow: var(--shadow-card);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: 40px;
+  padding: var(--space-2xs) var(--space-md);
+  border: var(--rule-hair) solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-short) var(--ease-out),
+    color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tab:not([aria-selected="true"]):not(:disabled):hover {
+    background: var(--paper-3);
+    color: var(--ink);
+  }
+}
+
+.tab[aria-selected="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 预警角标：只承载与请求者参考地相关的信号数，颜色不作为唯一指示（数字本身即信息）。 */
+.tab__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.3rem;
+  border-radius: var(--radius-pill);
+  background: var(--level-alert);
+  color: var(--brand-ink);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab[aria-selected="true"] .tab__badge {
+  background: var(--brand-ink);
+  color: var(--brand-deep);
+}
+
+.tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.tabpanel[hidden] {
+  display: none;
+}
+
+@media (min-width: 48rem) {
+  .tab {
+    min-height: 44px;
+  }
+}
+
+/* ==========================================================================
    8 · 今日重点
    ========================================================================== */
 
@@ -1238,6 +1344,29 @@ a {
   border-radius: var(--radius-card);
   background: var(--paper-2);
   box-shadow: var(--shadow-card);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card {
+    transition: box-shadow var(--dur-short) var(--ease-out),
+      transform var(--dur-short) var(--ease-out);
+  }
+
+  .card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 1px 2px oklch(24% 0.02 155 / 0.05),
+      0 20px 40px -26px oklch(24% 0.02 155 / 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card:hover,
+  .tab,
+  .btn {
+    transform: none;
+    transition: none;
+  }
 }
 
 .card--watch {
