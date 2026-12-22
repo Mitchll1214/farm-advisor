@@ -13,13 +13,14 @@
 
 import type { PagesContext } from "../../src/lib/http";
 import { getDefaultCache, jsonResponse, sanitizeText } from "../../src/lib/http";
+import { settings } from "../../src/lib/config";
 
 const PHOTON_ENDPOINT = "https://photon.komoot.io/api/";
 const OPEN_METEO_ENDPOINT = "https://geocoding-api.open-meteo.com/v1/search";
 const CACHE_HOST = "https://advisony.internal";
 const CACHE_VERSION = "v2"; // v2：切换到 Photon 主搜，结果结构与过滤规则都变了
-const CACHE_TTL_SECONDS = 86400;
-const REQUEST_TIMEOUT_MS = 6000;
+const CACHE_TTL_SECONDS = settings.geocode.cacheTtlSeconds;
+const REQUEST_TIMEOUT_MS = settings.geocode.requestTimeoutMs;
 const MAX_RESULTS = 8;
 
 /** /api/geocode 的响应契约，前端 public/app.js 依赖 results[].{name,region,country,latitude,longitude}。 */
@@ -68,6 +69,13 @@ function tierOf(osmValue: unknown): number | null {
   return typeof osmValue === "string" && osmValue in PLACE_TIER ? PLACE_TIER[osmValue] : null;
 }
 
+/** 解析偏置坐标参数；缺省或非法时返回 null（表示不带偏置）。 */
+function parseBiasCoord(raw: string | null, min: number, max: number): number | null {
+  if (raw === null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min && value <= max ? value : null;
+}
+
 export async function onRequestGet(context: PagesContext): Promise<Response> {
   let url: URL;
   try {
@@ -87,7 +95,15 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     );
   }
 
-  const cacheKey = `${CACHE_HOST}/geo/${CACHE_VERSION}/${encodeURIComponent(query.toLowerCase())}`;
+  // 坐标偏置（可选）：三级级联选完省/地市后搜区县时传入地市坐标，
+  // 让 Photon 把结果压在所选地市附近，避免同名区县跨省噪声。
+  const biasLat = parseBiasCoord(url.searchParams.get("lat"), -90, 90);
+  const biasLon = parseBiasCoord(url.searchParams.get("lon"), -180, 180);
+  const bias = biasLat !== null && biasLon !== null ? { lat: biasLat, lon: biasLon } : null;
+
+  const cacheKey =
+    `${CACHE_HOST}/geo/${CACHE_VERSION}/${encodeURIComponent(query.toLowerCase())}` +
+    (bias ? `/${bias.lat.toFixed(2)}/${bias.lon.toFixed(2)}` : "");
   const cache = getDefaultCache();
 
   if (cache) {
@@ -107,7 +123,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   let results: GeoResult[] = [];
   let photonFailed = false;
   try {
-    results = await searchPhoton(query);
+    results = await searchPhoton(query, bias);
   } catch (error) {
     photonFailed = true;
     console.warn("[geocode] Photon 查询失败:", error instanceof Error ? error.message : String(error));
@@ -160,8 +176,13 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 }
 
 /** 查询 Photon 并归一化：类型过滤 → 同名同省去重 → 按城市层级与人口排序。 */
-async function searchPhoton(query: string): Promise<GeoResult[]> {
+async function searchPhoton(query: string, bias?: { lat: number; lon: number } | null): Promise<GeoResult[]> {
   const params = new URLSearchParams({ q: query, limit: "16" });
+  // 坐标偏置：让结果压在所选地市附近（约 100 km 内优先），过滤跨省同名区县。
+  if (bias) {
+    params.set("lat", String(bias.lat));
+    params.set("lon", String(bias.lon));
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

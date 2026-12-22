@@ -24,10 +24,9 @@ const IRRIGATION_EFFICIENCY = 0.8;
 /** 单次建议灌溉量上限（mm），避免一次给水过深。 */
 const SINGLE_SHOT_LIMIT_MM = 45;
 
-/** 根区土壤体积含水量（m³/m³），无可用数据时返回 NaN。 */
-export function rootZoneSoilMoisture(ctx: AdvisoryContext): number {
+/** 根区土壤体积含水量（m³/m³），无可用数据时返回 NaN。index 缺省取当前时刻。 */
+export function rootZoneSoilMoisture(ctx: AdvisoryContext, index: number = ctx.weather.nowIndex): number {
   const hourly = ctx.weather.hourly;
-  const index = ctx.weather.nowIndex;
   const rootCm = Math.max(10, ctx.crop.rootDepth * 100);
   let weighted = 0;
   let depth = 0;

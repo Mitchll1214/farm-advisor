@@ -11,11 +11,12 @@
 
 import type { DailySeries, HourlySeries, WeatherBundle } from "./types";
 import { toNum } from "./util";
+import { settings } from "./config";
 
 const FORECAST_ENDPOINT = "https://api.open-meteo.com/v1/forecast";
-const REQUEST_TIMEOUT_MS = 8000;
+const REQUEST_TIMEOUT_MS = settings.weather.requestTimeoutMs;
 /** 边缘缓存上游响应的秒数：Open-Meteo 数据按小时更新，10 分钟足够新鲜。 */
-const UPSTREAM_CACHE_TTL = 600;
+const UPSTREAM_CACHE_TTL = settings.weather.upstreamCacheTtlSeconds;
 
 const FULL_HOURLY = [
   "temperature_2m",
@@ -33,6 +34,8 @@ const FULL_HOURLY = [
   "soil_moisture_9_to_27cm",
   "soil_moisture_27_to_81cm",
   "soil_temperature_6cm",
+  "soil_temperature_0cm",
+  "wind_speed_80m",
   "cloud_cover",
   "leaf_wetness_probability",
   "vapour_pressure_deficit",
@@ -61,6 +64,8 @@ const EXTENDED_HOURLY = [
   "soil_moisture_3_to_9cm",
   "soil_moisture_9_to_27cm",
   "soil_temperature_6cm",
+  "soil_temperature_0cm",
+  "wind_speed_80m",
   "cloud_cover",
   "surface_pressure",
   "shortwave_radiation",
@@ -265,6 +270,8 @@ function normalize(
     soilMoisture9to27: column(hourlyRaw, "soil_moisture_9_to_27cm", hourlyLength),
     soilMoisture27to81: column(hourlyRaw, "soil_moisture_27_to_81cm", hourlyLength),
     soilTemperature6: column(hourlyRaw, "soil_temperature_6cm", hourlyLength),
+    soilTemperature0: column(hourlyRaw, "soil_temperature_0cm", hourlyLength),
+    wind80: column(hourlyRaw, "wind_speed_80m", hourlyLength),
     cloudCover: column(hourlyRaw, "cloud_cover", hourlyLength),
     leafWetness: column(hourlyRaw, "leaf_wetness_probability", hourlyLength),
     vpd: column(hourlyRaw, "vapour_pressure_deficit", hourlyLength),

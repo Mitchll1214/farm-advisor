@@ -77,6 +77,10 @@ export interface HourlySeries {
   soilMoisture9to27: number[];
   soilMoisture27to81: number[];
   soilTemperature6: number[];
+  /** 地表 0cm 温度 ℃（Open-Meteo soil_temperature_0cm）；与 2m 气温之差用于判定逆温。 */
+  soilTemperature0: number[];
+  /** 80m 高度风速 m/s（wind_speed_80m）；与 10m 风速之差用于判定低空风切变。 */
+  wind80: number[];
   cloudCover: number[];
   /** 叶面湿润概率 %（ECMWF），缺失为 NaN。 */
   leafWetness: number[];
@@ -364,6 +368,8 @@ export interface DailyForecastDay {
   sunset: string | null;
   /** 有效降水 − 作物蒸散 ETc，mm（正为盈余、负为亏缺）。 */
   balance: number | null;
+  /** 根区土壤体积含水量日均值 %（分层湿度按根深加权）；缺失为 null。 */
+  rootZoneMoisture: number | null;
 }
 
 /** 一层土壤湿度的展示项，供页面画墒情剖面。 */
@@ -372,6 +378,28 @@ export interface SoilLayerView {
   label: string;
   /** 体积含水量 %；缺失为 null。 */
   value: number | null;
+}
+
+/** 坐标点土壤参数（SoilGrids 0–5 cm 表层，供第 7 项展示）。 */
+export interface SoilFacts {
+  /** 砂粒/粉粒/粘粒含量 %。 */
+  sand: number;
+  silt: number;
+  clay: number;
+  /** pH（水浸）；缺失为 null。 */
+  ph: number | null;
+  /** 容重 g/cm³；缺失为 null。 */
+  bulkDensity: number | null;
+  /** 有机质 g/kg；缺失为 null。 */
+  organicMatter: number | null;
+  /** 质地中文名。 */
+  textureClass: string;
+  /** 按质地推出的田间持水量 m³/m³。 */
+  fieldCapacity: number;
+  /** 按质地推出的凋萎点 m³/m³。 */
+  wiltingPoint: number;
+  /** 数据深度标签。 */
+  depth: string;
 }
 
 /** 页面顶部“当前条件”条的数据。 */
@@ -496,6 +524,233 @@ export type AdvisoryErrorCode =
   | "upstream_error"
   | "internal_error";
 
+/** 常年值与距平（口径见 src/lib/climatology.ts 文件头）。 */
+export interface ClimatologyData {
+  /** 窗口天数（含端点）。 */
+  windowDays: number;
+  /** 参与统计的有效年份数。 */
+  years: number;
+  /** 基准期标签，如 1995–2024。 */
+  basePeriod: string;
+  /** 同期常年值：窗口平均日均温 ℃、窗口累计降水 mm、窗口累计 ET₀ mm。 */
+  normals: { temperature: number | null; precipitation: number | null; et0: number | null };
+  /** 数据来源标签（前端署名用）。 */
+  source: string;
+}
+
+export interface ClimateAnomaly {
+  climate: ClimatologyData;
+  /** 当前实况（当天 daily 值）：日均温 ℃、日降水 mm、日 ET₀ mm。 */
+  today: { temperature: number | null; precipitation: number | null; et0: number | null };
+  /** 距平：日均温偏差 ℃（正为偏高）、降水距平百分比、ET₀ 偏差 mm。 */
+  anomalies: { temperature: number | null; precipitationPct: number | null; et0: number | null };
+}
+
+/** 预报可信度 —— 未来 7 天累计降水的集合分歧与版本对比（口径见 src/lib/ensemble.ts 文件头）。 */
+export interface ForecastConfidence {
+  /** 未来 7 天累计降水（mm）。CMA 确定性预报为页面主口径。 */
+  precip7d: {
+    /** CMA 确定性预报累计 mm；上游不可用为 null。 */
+    cma: number | null;
+    /** 集合成员累计降水的最小值 mm。 */
+    membersMin: number | null;
+    /** 集合成员累计降水的中位数 mm。 */
+    membersMedian: number | null;
+    /** 集合成员累计降水的最大值 mm。 */
+    membersMax: number | null;
+    /** 参与统计的集合成员数。 */
+    memberCount: number;
+    /** 成员中 7 天累计 ≥ 10 mm 的比例（有效降水过程概率）%；成员不足为 null。 */
+    wetFraction: number | null;
+  };
+  /**
+   * 与上一版预报对比：用缓存保存的上一次 CMA 累计降水。
+   * 模式一版约 6–12 小时；间隔不足 5 小时不比（视为同版），此时为 null。
+   */
+  previous: { precip7d: number; diff: number | null; ageHours: number } | null;
+  /** 分歧大：true 时喷洒窗口与灌溉建议附带「预报不稳定」提示。 */
+  unstable: boolean;
+  /** 分歧判定的依据说明（前端提示语用）。 */
+  unstableReason: string | null;
+  /** 数据来源标签。 */
+  source: string;
+  /** 计算时刻（ISO 8601，含写入缓存的时刻）。 */
+  fetchedAt: string;
+}
+
+/**
+ * 卫星长势（第 12 项）：NDVI 无免密钥公开源（tpdc 需注册、NSMC 无免密钥 API、
+ * MODIS AppEEARS 需注册），先用「同期气象条件对比」做长势代理口径。
+ */
+export interface GrowthProxy {
+  /** 今年窗口有效积温（日均温 − 基点温度，下限 0）℃·d；上游不可用为 null。 */
+  gddThisYear: number | null;
+  /** 去年同窗口有效积温 ℃·d。 */
+  gddLastYear: number | null;
+  /** 今年窗口累计降水 mm。 */
+  rainThisYear: number | null;
+  /** 去年同窗口累计降水 mm。 */
+  rainLastYear: number | null;
+  /** 代理口径说明（NDVI 待接入），前端必须展示。 */
+  note: string;
+  /** 数据来源标签。 */
+  source: string;
+  /** 统计窗口（当地日期，含端点）。 */
+  window: { start: string; end: string };
+  /** 对比的两个年份。 */
+  years: { thisYear: number; lastYear: number };
+}
+
+/** 农业气象专报（第 13 项）：中央气象台最新一期全国农业气象专报。 */
+export interface AgroReport {  /** 专报标题；抓取失败时为空串。 */
+  title: string;
+  /** 签发日期（原文格式，如 "2026 年 12 月 21 日"）；缺失为 null。 */
+  issueDate: string | null;
+  /** 正文摘要（约前 160 字，去标签）；缺失为 null。 */
+  summary: string | null;
+  /** 官方原文链接（外链，不在本站内嵌）。 */
+  url: string;
+  /** 相关农业气象产品（10cm 墒情监测、周报、月报等），链接为 nmc.cn 相对路径拼接。 */
+  products: { title: string; url: string; time: string | null }[];
+  /** 数据来源标签。 */
+  source: string;
+  /** 抓取时刻（ISO 8601）。 */
+  fetchedAt: string;
+  /** 抓取失败原因；非 null 表示「没查到」而非「无专报」，前端必须区分。 */
+  error: string | null;
+}
+
+/** 病虫实测情报（第 14 项）：全国农技中心公开病虫情报，按省份关联展示。 */
+export interface PestNews {
+  /** 情报标题。 */
+  title: string;
+  /** 发布日期（YYYY-MM-DD）。 */
+  date: string | null;
+  /** 关联到用户所选省份主栽作物的作物名；无法关联为 null。 */
+  cropTag: string | null;
+  /** 官方原文链接（外链）。 */
+  url: string;
+  /** 分类标签原文（如"动态信息,病虫害"）。 */
+  category: string | null;
+}
+
+/** 病虫情报集合：全国级抓取 + 按省份主栽作物关联标注。 */
+export interface PestBundle {
+  source: string;
+  items: PestNews[];
+  /** 抓取时刻（ISO 8601）。 */
+  fetchedAt: string;
+  /** 抓取失败原因；非 null 表示"没查到"而非"无情报"。 */
+  error: string | null;
+}
+
+/** 各省农情（第 15 项）：主栽作物/播种面积/产量，静态口径（国家统计局公开年鉴整理）。 */
+export interface ProvinceFarmStat {
+  /** 省级行政区名称（与三级联动一致，如"河南"）。 */
+  province: string;
+  /** 主栽作物（按播种面积排序）。 */
+  mainCrops: string[];
+  /** 主要作物播种面积（千公顷）；缺失为 null。 */
+  sownArea: { crop: string; value: number | null }[];
+  /** 主要作物产量（万吨）；缺失为 null。 */
+  output: { crop: string; value: number | null }[];
+  /** 农时进度简述（按当前月份的阶段提示）。 */
+  seasonNote: string | null;
+}
+
+/** 农情与产量集合：按省份从静态配置读取。 */
+export interface FarmStatBundle {
+  source: string;
+  /** 数据年份（口径标注）。 */
+  dataYear: string;
+  province: ProvinceFarmStat | null;
+  /** 用户所选省份无数据时的说明。 */
+  note: string;
+}
+
+/** 农产品批发价格指数（第 16 项）：农业农村部信息中心 pfsc.agri.cn 当日指数与环比。 */
+export interface PriceIndexItem {
+  /** 指数名称（如「农产品批发价格200指数」「粮油产品批发价格指数」）。 */
+  name: string;
+  /** 当日指数值；缺失为 null。 */
+  value: number | null;
+  /** 上期指数值（环比参考）；缺失为 null。 */
+  previous: number | null;
+  /** 发布日期（YYYY-MM-DD）。 */
+  date: string | null;
+}
+
+/** 农产品批发价格集合：pfsc.agri.cn 价格指数（当日口径）。 */
+export interface MarketBundle {
+  source: string;
+  /** 一级总指数（200 指数）。 */
+  headline: PriceIndexItem | null;
+  /** 二级与主要三级指数。 */
+  items: PriceIndexItem[];
+  /** 口径说明：品种级走势与成本收益估算的数据限制。 */
+  note: string;
+  /** 抓取时刻（ISO 8601）。 */
+  fetchedAt: string;
+  /** 抓取失败原因；非 null 表示"没查到"。 */
+  error: string | null;
+}
+
+/** 农资与补贴（第 17 项）：静态公示口径（无公开 API）。 */
+export interface AgriInputPrice {
+  /** 农资类别（如「尿素」「磷酸二铵」「复合肥」）。 */
+  name: string;
+  /** 近期全国均价（元/吨 或 元/L，见 unit）；静态整理口径，缺失为 null。 */
+  price: number | null;
+  unit: string;
+  /** 时点标签（如「2024 年均」）。 */
+  period: string;
+}
+
+/** 补贴政策条目（静态整理，按省份筛选，仅公示）。 */
+export interface SubsidyPolicy {
+  /** 政策名称。 */
+  name: string;
+  /** 适用范围（"全国" 或省名）。 */
+  scope: string;
+  /** 要点简述（一句话）。 */
+  summary: string;
+  /** 官方发布年份。 */
+  year: string;
+}
+
+/** 农资与补贴集合：静态口径 + 按省份筛选。 */
+export interface AgriInputBundle {
+  source: string;
+  /** 农资参考价（全国口径）。 */
+  inputs: AgriInputPrice[];
+  /** 补贴政策：全国性在前，其次用户所选省份。 */
+  subsidies: SubsidyPolicy[];
+  /** 用户所选省份；未选为 null（此时只展示全国性政策）。 */
+  province: string | null;
+}
+
+/** 主要作物成本收益参考（第 16 项后半）：发改委成本收益汇编公开口径，量级整理。 */
+export interface CropEconomy {
+  /** 作物中文名。 */
+  crop: string;
+  /** 每亩主产品产量（kg）；缺失为 null。 */
+  yieldPerMu: number | null;
+  /** 每亩总成本（元）；缺失为 null。 */
+  costPerMu: number | null;
+  /** 每亩净利润（元）；缺失为 null。 */
+  profitPerMu: number | null;
+  /** 口径年份。 */
+  dataYear: string;
+}
+
+/** 成本收益集合：按所选作物匹配静态表。 */
+export interface CropEconomyBundle {
+  source: string;
+  /** 匹配到的作物条目；未匹配为 null。 */
+  entry: CropEconomy | null;
+  note: string;
+}
+
 export interface AdvisorySuccess {
   ok: true;
   generatedAt: string;
@@ -510,12 +765,55 @@ export interface AdvisorySuccess {
   current: CurrentConditions;
   /** 未来逐日预报；数据不足时为空数组。 */
   forecast: DailyForecastDay[];
+  /** 坐标点土壤参数（SoilGrids 0–5 cm 表层）；上游不可用时为 null（回落经验值口径）。 */
+  soilFacts: SoilFacts | null;
+  /**
+   * 气候常年值与距平（ERA5 近 30 年同期 ±15 天窗口）。
+   * 上游不可用或有效年份不足时为 null，前端不展示距平块。
+   */
+  climate: ClimateAnomaly | null;
+  /**
+   * 预报可信度（未来 7 天累计降水的集合分歧与版本对比）。
+   * 上游不可用时为 null，前端不展示该块、卡片不加不稳定提示。
+   */
+  confidence: ForecastConfidence | null;
+  /**
+   * 卫星长势气象代理（ERA5 同期积温/降水对比）。
+   * 上游不可用时为 null，前端不展示该块。
+   */
+  growth: GrowthProxy | null;
+  /**
+   * 农业气象专报（中央气象台全国级最新一期）。
+   * 与坐标无关；抓取失败时仍返回对象并由 error 说明。
+   */
+  report: AgroReport | null;
+  /**
+   * 病虫实测情报（全国农技中心公开情报，按省份主栽作物关联）。
+   * 抓取失败时仍返回对象并由 error 说明。
+   */
+  pest: PestBundle | null;
+  /**
+   * 各省农情与产量（静态口径，国家统计局公开年鉴整理）。
+   * 未选择省份时 province 为 null，由 note 说明。
+   */
+  farmStat: FarmStatBundle;
+  /**
+   * 农产品批发价格指数（pfsc.agri.cn 当日指数与环比）。
+   * 全国级；抓取失败时仍返回对象并由 error 说明。
+   */
+  market: MarketBundle | null;
+  /** 农资参考价与补贴政策公示（静态口径，按省份筛选）。 */
+  agriInput: AgriInputBundle;
+  /** 所选作物的成本收益静态参考。 */
+  cropEconomy: CropEconomyBundle;
   summary: AdvisorySummary;
   cards: AdviceCard[];
   notices: string[];
   source: {
     weather: string;
-    cache: "HIT" | "MISS";
+    cache: "HIT" | "MISS" | "STALE";
+    /** 上游失败时降级返回旧缓存的原因；正常路径缺省。 */
+    degraded?: string;
     /** 变量完整度：full 全部变量；extended 缺新增农业变量；core 仅核心变量。 */
     variableTier: WeatherBundle["variableTier"];
     /** 本次实际向上游请求的变量清单，供页面「数据来源」区块核对。 */

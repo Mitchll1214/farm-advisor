@@ -1,8 +1,9 @@
 import type { AirQualityData } from "./types";
+import { settings } from "./config";
 
 const ENDPOINT = "https://air-quality-api.open-meteo.com/v1/air-quality";
-const TIMEOUT_MS = 4500;
-const CACHE_TTL = 600;
+const TIMEOUT_MS = settings.airQuality.requestTimeoutMs;
+const CACHE_TTL = settings.airQuality.cacheTtlSeconds;
 
 /** Open-Meteo 空气质量模式数据；独立请求，失败不会影响天气/建议主链路。 */
 export async function fetchAirQuality(latitude: number, longitude: number): Promise<AirQualityData> {

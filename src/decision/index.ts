@@ -20,6 +20,7 @@ import { LEVEL_RANK } from "../lib/types";
 import { rainFactorOf } from "../lib/regions";
 import { hourLabel, isValid, round, todayIndex, validCount } from "../lib/util";
 import { clockOf, weatherText, windDirectionText } from "../lib/wmo";
+import { agrometAdvice } from "./agromet";
 import { droughtAdvice } from "./drought";
 import { frostAdvice } from "./frost";
 import { gddAdvice } from "./gdd";
@@ -38,6 +39,7 @@ export function generateAdvisory(ctx: AdvisoryContext): AdvisoryResult {
     sprayAdvice(ctx),
     waterBalanceAdvice(ctx),
     pestAdvice(ctx),
+    agrometAdvice(ctx),
   ];
 
   const sorted = [...cards].sort((a, b) => LEVEL_RANK[b.level] - LEVEL_RANK[a.level]);
@@ -79,6 +81,13 @@ function buildNotices(ctx: AdvisoryContext): string[] {
         : "未能识别所在省份，当前按「通用大田作物」全国经验阈值计算；在页面上选择具体作物、或手动指定所在城市后，建议会更贴合。",
     );
   }
+  // 第 18 项：禁限用农药名录提示。无免密钥 API，提示官方名录入口
+  // （农业农村部公告 + 中国农药信息网），并区分本省限用规定需自行核对。
+  notices.push(
+    region
+      ? `施药合规提示：配药前请核对农业农村部现行禁用农药名录与${region.name}的限用规定（可查中国农药信息网「禁限用农药」专栏），以官方名录为准。`
+      : "施药合规提示：配药前请核对农业农村部现行禁用农药名录及所在省份的限用规定（可查中国农药信息网「禁限用农药」专栏），以官方名录为准。",
+  );
   if (notices.length === 0) {
     notices.push("建议基于公开气象与土壤模式数据自动生成，仅供参考。");
   }
@@ -157,11 +166,13 @@ const FORECAST_DAYS = 7;
  *
  * 数值全部来自 Open-Meteo 的 daily 响应，只有 effectivePrecipitation（有效降水）、
  * balance（有效降水 − 作物蒸散 ETc）与 daylightHours（秒 → 小时）是派生量：
- * 前两者口径与水分盈亏卡片一致，避免两处结论对不上。
+ * 前两者口径与水分盈亏卡片一致，避免两处结论对不上。rootZoneMoisture 取自
+ * hourly 分层土壤湿度按根深加权的日均值（土壤墒情页签“未来 7 天变化”用）。
  */
 export function buildDailyForecast(ctx: AdvisoryContext): DailyForecastDay[] {
   const { crop, region, weather } = ctx;
   const daily = weather.daily;
+  const hourly = weather.hourly;
   const today = todayIndex(daily.time, weather.localDate);
   const end = Math.min(daily.time.length, today + FORECAST_DAYS);
   const kc = ctx.phenology?.kc ?? crop.kc;
@@ -175,6 +186,21 @@ export function buildDailyForecast(ctx: AdvisoryContext): DailyForecastDay[] {
     const rain = daily.precipitation[i];
     const et0 = daily.et0[i];
     const effectiveRain = isValid(rain) ? rain * rainFactor : NaN;
+
+    // 根区墒情日均值：对该日各小时按根深加权的分层土壤湿度求均值，
+    // 供土壤墒情页签看"未来 7 天变化"；小时全缺测时留 null。
+    const datePrefix = `${date}T`;
+    let moistureSum = 0;
+    let moistureCount = 0;
+    for (let h = 0; h < hourly.time.length; h += 1) {
+      if (!hourly.time[h].startsWith(datePrefix)) continue;
+      const moisture = rootZoneSoilMoisture(ctx, h);
+      if (isValid(moisture)) {
+        moistureSum += moisture;
+        moistureCount += 1;
+      }
+    }
+    const rootZoneMoisture = moistureCount > 0 ? round((moistureSum / moistureCount) * 100, 1) : null;
     // 只有降水与蒸散都有值时才给盈亏，缺一个就留空，避免用半份数据算出误导性的结论。
     const balance =
       isValid(rain) && isValid(et0) ? round(rain * rainFactor - et0 * kc, 1) : null;
@@ -198,6 +224,7 @@ export function buildDailyForecast(ctx: AdvisoryContext): DailyForecastDay[] {
       sunrise: clockOf(daily.sunrise[i] ?? ""),
       sunset: clockOf(daily.sunset[i] ?? ""),
       balance,
+      rootZoneMoisture,
     });
   }
   return out;

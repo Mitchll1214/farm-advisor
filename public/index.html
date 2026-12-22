@@ -150,14 +150,31 @@
         </details>
 
         <p class="footer__meta">
-          数据来源 <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（CC BY 4.0）
-          · 官方预警
-          <a href="https://www.nmc.cn/publish/alarm.html" target="_blank" rel="noopener">中央气象台预警信号</a>
-          · 空气质量
-          <a href="https://open-meteo.com/en/docs/air-quality-api" target="_blank" rel="noopener">Open-Meteo Air Quality API</a>
-          · 地区反查
+          <span id="api-request-count" class="footer__count" hidden></span>
+          <strong>数据来源与许可</strong><br />
+          气象预报/实况与分层土壤墒情：
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（数值模式输出，CC BY 4.0；免费额度仅限非商业用途）
+          · 气候常年值与距平：
+          <a href="https://open-meteo.com/en/docs/historical-weather-api" target="_blank" rel="noopener">Open-Meteo ERA5 再分析资料</a>
+          · 预报可信度：
+          <a href="https://open-meteo.com/en/docs/ensemble-api" target="_blank" rel="noopener">Open-Meteo 集合预报</a>
+          · 空气质量：
+          <a href="https://open-meteo.com/en/docs/air-quality-api" target="_blank" rel="noopener">Open-Meteo Air Quality API</a>（模式估算，非监测站实测）<br />
+          土壤参数：
+          <a href="https://www.isric.org/explore/soilgrids" target="_blank" rel="noopener">SoilGrids（ISRIC，CC BY 4.0）</a>
+          · 地区反查：
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap 贡献者</a>
-          · 作物与地区参数按公开统计与区划资料经验整理 · 本站为非商业用途
+          · 城市检索：Open-Meteo Geocoding API<br />
+          官方发布（版权归原作者机构，使用须遵守其数据使用协议并注明出处）：
+          <a href="https://www.nmc.cn/publish/alarm.html" target="_blank" rel="noopener">中央气象台预警信号</a>
+          · <a href="http://www.nmc.cn/publish/crop/index.htm" target="_blank" rel="noopener">中央气象台农业气象专报</a>
+          · <a href="https://natesc.agri.cn/" target="_blank" rel="noopener">全国农技中心病虫情报</a>
+          · <a href="https://pfsc.agri.cn/" target="_blank" rel="noopener">农业农村部信息中心批发市场价格</a><br />
+          静态整理数据（量级参考，以官方正式公布为准）：各省农情与产量按国家统计局公开数字整理
+          · 农资价格与补贴政策按农业农村部及各省公开文件整理（仅公示，不构成推荐）
+          · 成本收益按国家发改委《全国农产品成本收益资料汇编》公开口径整理
+          · 作物与地区参数按公开统计与区划资料经验整理<br />
+          卫星长势页为同期气象条件对比（ERA5 派生指标，非 NDVI 实测）· 不展示未经核实的地方性数据 · 本站为非商业用途
         </p>
       </div>
     </footer>
@@ -186,6 +203,17 @@
         <p id="city-hint" class="sheet__hint">
           定位不准时，可在此手动指定位置；选择结果会保存在本机浏览器中。
         </p>
+
+        <div class="sheet__cascade" id="city-cascade">
+          <label class="sheet__field">
+            <span class="sheet__field-label">省份</span>
+            <select id="province-select" class="input"><option value="">选择省份</option></select>
+          </label>
+          <label class="sheet__field">
+            <span class="sheet__field-label">地市</span>
+            <select id="city-select" class="input" disabled><option value="">先选省份</option></select>
+          </label>
+        </div>
         <ul id="city-results" class="results"></ul>
 
         <div class="sheet__actions">
@@ -201,6 +229,7 @@
 
     <div id="toast" class="toast" hidden></div>
 
+    <script src="/china-divisions.js"></script>
     <script src="/app.js" type="module"></script>
   </body>
 </html>

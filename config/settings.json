@@ -1,0 +1,60 @@
+{
+  "$comment": "农忙参谋 — 运行时可调参数（第 20 项外置）。改这里不用改代码；字段缺失或非法时 src/lib/config.ts 会用同名默认值兜底，配置错误不会击垮服务。播种期/熟制等省级行政数据表在 src/lib/regions.ts（结构化数据模块，改它需同步校验作物 id 一致性，见该文件头注释）。",
+  "advisory": {
+    "cacheTtlSeconds": 3600,
+    "staleWindowSeconds": 18000
+  },
+  "alerts": {
+    "cacheTtlSeconds": 600,
+    "requestTimeoutMs": 6000
+  },
+  "agroReport": {
+    "cacheTtlSeconds": 3600,
+    "negativeTtlSeconds": 600,
+    "requestTimeoutMs": 8000
+  },
+  "airQuality": {
+    "cacheTtlSeconds": 600,
+    "requestTimeoutMs": 4500
+  },
+  "weather": {
+    "requestTimeoutMs": 8000,
+    "upstreamCacheTtlSeconds": 600
+  },
+  "crops": {
+    "cacheTtlSeconds": 86400
+  },
+  "geocode": {
+    "cacheTtlSeconds": 86400,
+    "requestTimeoutMs": 6000
+  },
+  "climatology": {
+    "cacheTtlSeconds": 2592000,
+    "requestTimeoutMs": 8000
+  },
+  "ensemble": {
+    "cacheTtlSeconds": 7200,
+    "negativeTtlSeconds": 1800,
+    "requestTimeoutMs": 10000,
+    "upstreamCacheTtlSeconds": 900,
+    "previousTtlSeconds": 604800
+  },
+  "growthProxy": {
+    "cacheTtlSeconds": 2592000,
+    "negativeTtlSeconds": 21600,
+    "requestTimeoutMs": 12000
+  },
+  "soilGrids": {
+    "cacheTtlSeconds": 2592000,
+    "negativeTtlSeconds": 21600,
+    "requestTimeoutMs": 8000
+  },
+  "pestNews": {
+    "cacheTtlSeconds": 7200,
+    "requestTimeoutMs": 8000
+  },
+  "marketPrice": {
+    "cacheTtlSeconds": 3600,
+    "requestTimeoutMs": 10000
+  }
+}

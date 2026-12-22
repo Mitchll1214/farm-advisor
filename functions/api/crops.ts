@@ -9,10 +9,11 @@
 import { CROPS } from "../../src/lib/crops";
 import type { PagesContext } from "../../src/lib/http";
 import { getDefaultCache } from "../../src/lib/http";
+import { settings } from "../../src/lib/config";
 
 const CACHE_HOST = "https://advisony.internal";
 const CACHE_VERSION = "v1";
-const CACHE_TTL_SECONDS = 86400;
+const CACHE_TTL_SECONDS = settings.crops.cacheTtlSeconds;
 
 interface CropOption {
   id: string;

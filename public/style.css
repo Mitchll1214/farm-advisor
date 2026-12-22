@@ -674,6 +674,17 @@ a {
   color: var(--ink-2);
 }
 
+/* 上游失败降级标注：区别于普通更新时间，让"兜底数据"一眼可辨。 */
+.summary__degraded {
+  margin: var(--space-xs) 0;
+  padding: var(--space-2xs) var(--space-xs);
+  border: var(--rule-hair) solid color-mix(in oklch, var(--level-warn, #b45309) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--level-warn, #b45309) 10%, var(--paper-2));
+  font-size: var(--text-xs);
+  color: color-mix(in oklch, var(--level-warn, #b45309) 80%, var(--ink));
+}
+
 /* 等级徽标：浅底 + 加深文字，两套配色模式下对比度都足够 */
 .badge {
   display: inline-flex;
@@ -1734,6 +1745,13 @@ a {
   color: var(--ink-2);
 }
 
+/* 接口请求计数：紧贴页脚顶部，常驻可见但低调。 */
+.footer__count {
+  display: block;
+  margin-bottom: var(--space-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ==========================================================================
    15 · 城市选择抽屉
    ========================================================================== */
@@ -1882,6 +1900,36 @@ a {
   margin: var(--space-sm) 0 var(--space-xs);
   font-size: var(--text-xs);
   color: var(--ink-2);
+}
+
+/* 三级级联：省份 → 地市（两列并排，窄屏折行）。 */
+.sheet__cascade {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+}
+
+.sheet__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+
+.sheet__field-label {
+  font-size: var(--text-2xs);
+  color: var(--ink-2);
+}
+
+.sheet__field .input {
+  width: 100%;
+}
+
+@media (max-width: 480px) {
+  .sheet__cascade {
+    grid-template-columns: 1fr;
+  }
 }
 
 .results li button {

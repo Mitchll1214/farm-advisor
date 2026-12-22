@@ -29,12 +29,13 @@
 
 import type { CacheLike } from "./http";
 import type { AlertBundle, AlertScope, AlertSeverity, OfficialAlert, RegionProfile } from "./types";
+import { settings } from "./config";
 
 const ENDPOINT = "https://www.nmc.cn/rest/findAlarm";
 const CACHE_HOST = "https://advisony.internal";
 const CACHE_VERSION = "alerts1";
-const CACHE_TTL_SECONDS = 600;
-const REQUEST_TIMEOUT_MS = 6000;
+const CACHE_TTL_SECONDS = settings.alerts.cacheTtlSeconds;
+const REQUEST_TIMEOUT_MS = settings.alerts.requestTimeoutMs;
 const DETAIL_BASE = "https://www.nmc.cn/publish/alarm/";
 
 /** 接口单页上限（实测传 200 正常，再大会被静默截断）。 */

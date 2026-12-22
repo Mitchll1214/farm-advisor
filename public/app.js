@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   crop: "nmcm.crop",
   sowing: "nmcm.sowing",
   lastForce: "nmcm.lastForce",
+  cropCatalog: "nmcm.cropCatalog",
 };
 
 const CROP_DEFAULT = "auto";
@@ -42,10 +43,13 @@ const els = {
   sheetInput: document.getElementById("city-input"),
   sheetHint: document.getElementById("city-hint"),
   sheetResults: document.getElementById("city-results"),
+  provinceSelect: document.getElementById("province-select"),
+  citySelect: document.getElementById("city-select"),
   useIp: document.getElementById("use-ip"),
   useDevice: document.getElementById("use-device"),
   sources: document.getElementById("sources"),
   sourcesBody: document.getElementById("sources-body"),
+  requestCount: document.getElementById("api-request-count"),
   toast: document.getElementById("toast"),
 };
 
@@ -67,6 +71,30 @@ let cropMeta = new Map();
 
 let searchToken = 0;
 let toastTimer = 0;
+
+/* ---------- /api 请求计数（第 23 项：Pages Functions 免费额度可视化） ---------- */
+
+/** 本次页面加载以来向 /api/* 发出的请求数（刷新页面清零；仅同源接口计入）。 */
+let apiRequestCount = 0;
+
+function renderApiRequestCount() {
+  const node = els.requestCount;
+  if (!node) return;
+  node.textContent = `本次访问已请求 ${apiRequestCount} 次接口`;
+  node.hidden = apiRequestCount === 0;
+}
+
+/**
+ * 所有 /api/* 出口统一走这里：只统计本站接口调用，
+ * 页脚实时展示，让每个页面加载消耗多少免费额度可以被看见。
+ */
+async function apiFetch(url, options) {
+  if (typeof url === "string" && url.startsWith("/api/")) {
+    apiRequestCount += 1;
+    renderApiRequestCount();
+  }
+  return fetch(url, options);
+}
 
 /* ---------- 本地存储（隐私模式下会抛异常，全部吞掉并回退默认值） ---------- */
 
@@ -95,6 +123,9 @@ function readStoredLocation() {
   const lon = Number(value.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  // (0, 0) 落在几内亚湾（"Null Island"）：部分设备 GPS 失败时会返回这个值，
+  // 不是有效位置。存了它会导致反查不到省份、建议全部退化为通用口径。
+  if (lat === 0 && lon === 0) return null;
   const device = value.source === "device";
   const accuracy = Number(value.accuracy);
   return {
@@ -174,7 +205,7 @@ async function load(options = {}) {
   const query = params.toString();
 
   try {
-    const response = await fetch(query ? `/api/advisony?${query}` : "/api/advisony", {
+    const response = await apiFetch(query ? `/api/advisony?${query}` : "/api/advisony", {
       headers: { accept: "application/json" },
     });
     const data = await response.json();
@@ -414,14 +445,33 @@ function renderSummary(data) {
       : source.variableTier === "extended"
         ? " · 部分农业变量缺失"
         : "";
+  const cacheNote =
+    source.cache === "HIT"
+      ? "命中 1 小时缓存"
+      : source.cache === "STALE"
+        ? "缓存数据（已过期，稍后自动刷新）"
+        : "实时获取";
   const meta = el(
     "p",
     "summary__time",
     `更新于 ${formatDateTime(data.generatedAt, data.location && data.location.timezone)} · ` +
-      `${source.cache === "HIT" ? "命中 1 小时缓存" : "实时获取"}${tierNote}`,
+      `${cacheNote}${tierNote}`,
   );
 
-  els.summary.replaceChildren(head, text, meta);
+  // 上游失败降级：明确标注"兜底数据"与数据时间，不静默当正常数据展示。
+  if (source.degraded) {
+    const fallback = el(
+      "p",
+      "summary__degraded",
+      `兜底数据：上游接口暂时不可用（${source.degraded}），以上为 ${formatDateTime(
+        data.generatedAt,
+        data.location && data.location.timezone,
+      )} 的缓存结果，建议稍后刷新。`,
+    );
+    els.summary.replaceChildren(head, text, fallback, meta);
+  } else {
+    els.summary.replaceChildren(head, text, meta);
+  }
 }
 
 /* ---------- 官方气象预警信号 ---------- */
@@ -538,7 +588,8 @@ function renderAlerts(data) {
   panel.append(list);
 
   const foot = el("p", "alerts__note");
-  const at = alerts.fetchedAt ? formatDateTime(alerts.fetchedAt) : "—";
+  // 日期口径（第 21 项）：统一北京时间（东八区）显示，不随访问者本地时区漂移。
+  const at = alerts.fetchedAt ? formatDateTime(alerts.fetchedAt, "Asia/Shanghai") : "—";
   let note = `数据来自${alerts.source || "中央气象台预警接口"}，抓取于 ${at}；按“覆盖本地 → 全省 → 同省参考”排序。`;
   // 省内总数多于实际展示时（同省参考限流），说明“其余几条”的去向，避免与角标/标题数字对不上。
   if (typeof alerts.provinceCount === "number" && alerts.provinceCount > items.length) {
@@ -716,6 +767,16 @@ function renderForecast(data) {
       el("span", undefined, formatValue(day.et0, "mm", 1)),
     );
 
+    // 根区墒情：土壤墒情页签“未来 7 天变化”的逐日曲线值，与灌溉判定同一口径。
+    if (typeof day.rootZoneMoisture === "number" && Number.isFinite(day.rootZoneMoisture)) {
+      const soilRow = el("div", "forecast__rain");
+      soilRow.append(
+        el("span", "forecast__rain-label", "根区墒情"),
+        el("span", undefined, `${day.rootZoneMoisture.toFixed(1)} %`),
+      );
+      cell.append(soilRow);
+    }
+
     // 风向与风速、阵风一起给：喷洒建议要求核查下风向敏感作物，阵风则是硬性排除条件。
     const wind = el("div", "forecast__wind");
     const windNote =
@@ -890,6 +951,48 @@ function renderConditions(data) {
   const profile = renderSoilProfile(current.soilProfile);
   if (profile) nodes.push(profile);
 
+  // 土壤参数（SoilGrids 实测质地 + pH/有机质/容重）；上游不可用时不展示，
+  // 灌溉判定回落作物档案经验值（卡片 assumptions 里写明）。
+  const soilFacts = renderSoilFacts(data.soilFacts);
+  if (soilFacts) nodes.push(soilFacts);
+
+  // 气候常年值与距平（ERA5 近 30 年同期）：上游不可用时不展示。
+  const climate = renderClimate(data.climate);
+  if (climate) nodes.push(climate);
+
+  // 预报可信度（集合分歧 + 版本对比）：上游不可用时不展示。
+  const confidence = renderConfidence(data.confidence);
+  if (confidence) nodes.push(confidence);
+
+  // 卫星长势气象代理（今年 vs 去年同期积温/降水）：上游不可用时不展示。
+  const growth = renderGrowth(data.growth);
+  if (growth) nodes.push(growth);
+
+  // 农业气象专报（中央气象台全国级）：上游不可用或抓取失败时不展示。
+  const report = renderReport(data.report);
+  if (report) nodes.push(report);
+
+  // 病虫实测情报（全国农技中心，按省份主栽作物关联）：抓取失败时展示"没查到"。
+  const pest = renderPest(data.pest);
+  if (pest) nodes.push(pest);
+
+  // 各省农情与产量（静态口径）：未选省份时由 note 说明。
+  const farmStat = renderFarmStat(data.farmStat);
+  if (farmStat) nodes.push(farmStat);
+
+  // 农产品批发价格指数（第 16 项）：pfsc.agri.cn 当日指数与环比。
+  // error 非空且无数据时仍渲染（显示「没查到」，口径与 pest/report 一致）。
+  const market = renderMarket(data.market);
+  if (market) nodes.push(market);
+
+  // 农资参考价与补贴政策（第 17 项）：静态公示口径，按省份筛选。
+  const agriInput = renderAgriInput(data.agriInput);
+  if (agriInput) nodes.push(agriInput);
+
+  // 所选作物成本收益参考（第 16 项后半）：全国平均量级静态表。
+  const cropEconomy = renderCropEconomy(data.cropEconomy, (data.crop && data.crop.name) || "");
+  if (cropEconomy) nodes.push(cropEconomy);
+
   els.conditions.hidden = false;
   els.conditions.replaceChildren(...nodes);
 }
@@ -931,10 +1034,596 @@ function renderSoilProfile(layers) {
   return box;
 }
 
+/**
+ * 土壤参数（SoilGrids 0–5 cm 表层）：质地三要素 + pH/有机质/容重，
+ * 以及按质地推出的田间持水量与凋萎点（灌溉判定即用这套口径）。
+ */
+function renderSoilFacts(facts) {
+  if (!facts || typeof facts !== "object") return null;
+  const rows = [
+    ["质地", `${facts.textureClass || "—"}（砂 ${facts.sand}% / 粉 ${facts.silt}% / 粘 ${facts.clay}%）`],
+    ["pH（水浸）", formatValue(facts.ph, "", 1)],
+    ["有机质", typeof facts.organicMatter === "number" ? `${facts.organicMatter.toFixed(1)} g/kg` : "—"],
+    ["容重", typeof facts.bulkDensity === "number" ? `${facts.bulkDensity.toFixed(2)} g/cm³` : "—"],
+  ];
+  if (typeof facts.fieldCapacity === "number" && typeof facts.wiltingPoint === "number") {
+    rows.push(["持水量 / 凋萎点", `${(facts.fieldCapacity * 100).toFixed(0)}% / ${(facts.wiltingPoint * 100).toFixed(0)}%`]);
+  }
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "土壤参数"),
+    el("span", "soil-profile__hint", `SoilGrids ${facts.depth || "0–5 cm"}`),
+  );
+  const list = el("dl", "soil-profile__rows");
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 气候常年值与距平（ERA5 近 30 年同期，当天 ±15 天窗口）：
+ * 展示常年均温 / 降水 / ET₀ 与当天实况的偏差。上游不可用时不展示。
+ */
+function renderClimate(climate) {
+  if (!climate || typeof climate !== "object") return null;
+  const c = climate.climate || {};
+  const normals = c.normals || {};
+  if (normals.temperature === null && normals.precipitation === null && normals.et0 === null) return null;
+
+  // 距平：正为偏高/偏多。温度与 ET₀ 给绝对偏差，降水给相对百分比。
+  const an = climate.anomalies || {};
+  const deltaText = (v, unit, digits) =>
+    typeof v === "number" && Number.isFinite(v) ? `${v > 0 ? "偏高 " : v < 0 ? "偏低 " : "持平 "}${Math.abs(v).toFixed(digits)}${unit}` : "—";
+
+  const rows = [
+    [
+      "常年均温",
+      typeof normals.temperature === "number"
+        ? `${normals.temperature.toFixed(1)} ℃（${an.temperature !== null && an.temperature !== undefined ? deltaText(an.temperature, "℃", 1) : "—"}）`
+        : "—",
+    ],
+    [
+      "常年同期降水",
+      typeof normals.precipitation === "number"
+        ? `${normals.precipitation.toFixed(1)} mm（${typeof an.precipitationPct === "number" && Number.isFinite(an.precipitationPct) ? `今日较常年日均值${an.precipitationPct > 0 ? "偏多" : an.precipitationPct < 0 ? "偏少" : "持平"} ${Math.abs(an.precipitationPct)}%` : "—"}）`
+        : "—",
+    ],
+    [
+      "常年同期 ET₀",
+      typeof normals.et0 === "number"
+        ? `${normals.et0.toFixed(0)} mm（${an.et0 !== null && an.et0 !== undefined ? deltaText(an.et0, "mm", 1) : "—"}）`
+        : "—",
+    ],
+  ];
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "气候常年值（距平）"),
+    el("span", "soil-profile__hint", `ERA5 ${c.basePeriod || "1995–2024"} · 同期 ±15 天`),
+  );
+  const list = el("dl", "soil-profile__rows");
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  box.append(head, list);
+  return box;
+}
+
 /** 主值后附带补充说明；主值缺测时只保留“—”，不附加孤立的说明文字。 */
 function withNote(main, note) {
   if (main === "—" || !note) return main;
   return `${main}（${note}）`;
+}
+
+/**
+ * 预报可信度（第 11 项）：未来 7 天累计降水的集合分歧与版本对比。
+ * 展示 CMA 确定性值、集合成员分布（最小/中位/最大）、湿成员比例、
+ * 与上一版预报的差异；分歧大时整块标「预报不稳定」。
+ * 上游不可用（confidence 为 null）时不展示。
+ */
+function renderConfidence(confidence) {
+  if (!confidence || typeof confidence !== "object") return null;
+  const p = confidence.precip7d || {};
+  const hasAny =
+    p.cma !== null && p.cma !== undefined ? true : p.membersMedian !== null && p.membersMedian !== undefined ? true : false;
+  if (!hasAny) {
+    // 降级模式（仅上一版）：只展示版本对比行。
+    if (confidence.previous) {
+      return renderConfidenceDegraded(confidence);
+    }
+    return null;
+  }
+
+  const rows = [
+    ["CMA 确定性预报", typeof p.cma === "number" && Number.isFinite(p.cma) ? `${p.cma.toFixed(1)} mm` : "—"],
+    ["集合成员分布", renderSpread(p)],
+    [
+      "有效降水概率",
+      typeof p.wetFraction === "number" && Number.isFinite(p.wetFraction)
+        ? `${p.wetFraction.toFixed(0)}% 的成员预计 7 天累计 ≥ 10 mm`
+        : "—",
+    ],
+    [
+      "与上一版对比",
+      renderPrevious(confidence.previous),
+    ],
+  ];
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", confidence.unstable ? "预报可信度（预报不稳定）" : "预报可信度"),
+    el("span", "soil-profile__hint", confidence.source || "Open-Meteo Ensemble"),
+  );
+  const list = el("dl", "soil-profile__rows");
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  if (confidence.unstable && confidence.unstableReason) {
+    const warn = el("div", "soil-profile__hint");
+    warn.textContent = `⚠ ${confidence.unstableReason}`;
+    list.append(warn);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 卫星长势气象代理（第 12 项）：今年 vs 去年同期近 30 天有效积温与降水对比。
+ * NDVI 无免密钥公开源，本块是气象代理口径，必须带 note 说明；上游不可用不展示。
+ */
+function renderGrowth(growth) {
+  if (!growth || typeof growth !== "object") return null;
+  const fmt = (v, unit) =>
+    typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(0)}${unit}` : "—";
+  const cmp = (a, b, unit, digits) => {
+    if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b)) return "—";
+    const d = a - b;
+    const dir = d > 0 ? "偏多" : d < 0 ? "偏少" : "持平";
+    return `较去年${dir} ${Math.abs(d).toFixed(digits)}${unit}`;
+  };
+  const y = growth.years || {};
+  const rows = [
+    [
+      `有效积温（近 30 天）`,
+      `${fmt(growth.gddThisYear, " ℃·d")}（${cmp(growth.gddThisYear, growth.gddLastYear, " ℃·d", 0)}）`,
+    ],
+    [
+      `累计降水（近 30 天）`,
+      `${typeof growth.rainThisYear === "number" ? `${growth.rainThisYear.toFixed(1)} mm` : "—"}（${cmp(growth.rainThisYear, growth.rainLastYear, " mm", 1)}）`,
+    ],
+  ];
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "长势气象条件（同期对比）"),
+    el("span", "soil-profile__hint", `${growth.source || "ERA5"} · ${growth.window ? `${growth.window.start} 至 ${growth.window.end}` : ""} · ${y.thisYear || ""} vs ${y.lastYear || ""}`),
+  );
+  const list = el("dl", "soil-profile__rows");
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  if (growth.note) {
+    const note = el("div", "soil-profile__hint");
+    note.textContent = `※ ${growth.note}`;
+    list.append(note);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 病虫实测情报（第 14 项）：全国农技中心公开情报列表，按省份主栽作物关联。
+ * 与气象反推的病虫害风险卡片分开展示（口径不同：官方实发 vs 概率反推）。
+ * 抓取失败（error 非空）时展示「没查到」。
+ */
+function renderPest(pest) {
+  if (!pest || typeof pest !== "object") return null;
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "病虫情报（实测发布）"),
+    el("span", "soil-profile__hint", pest.source || "全国农技中心"),
+  );
+  const list = el("dl", "soil-profile__rows");
+
+  if (pest.error) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, "状态"), el("dd", undefined, `未获取到情报：${pest.error}`));
+    list.append(row);
+  } else {
+    const items = Array.isArray(pest.items) ? pest.items : [];
+    if (items.length === 0) {
+      const row = el("div", "soil-profile__rowitem");
+      row.append(el("dt", undefined, "状态"), el("dd", undefined, "近期无病虫相关情报"));
+      list.append(row);
+    } else {
+      for (const item of items.slice(0, 6)) {
+        const row = el("div", "soil-profile__rowitem");
+        const dd = el("dd", undefined, "");
+        const a = document.createElement("a");
+        a.href = item.url || "#";
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = item.title || "";
+        dd.append(a);
+        if (item.date) {
+          const date = el("span", "soil-profile__hint");
+          date.textContent = ` ${item.date}`;
+          dd.append(date);
+        }
+        if (item.cropTag) {
+          const tag = el("span", "soil-profile__hint");
+          tag.textContent = ` ｜关联作物：${item.cropTag}`;
+          dd.append(tag);
+        }
+        row.append(el("dt", undefined, "情报"), dd);
+        list.append(row);
+      }
+    }
+    const note = el("div", "soil-profile__hint");
+    note.textContent = "全国级发布，按所在省份主栽作物标注关联；省级植保站情报未统一公开。";
+    list.append(note);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 各省农情与产量（第 15 项）：主栽作物/播种面积/产量（静态口径）+ 当月农时提示。
+ * 面积/产量是量级参考，页面必须带来源与年份标注。
+ */
+function renderFarmStat(farmStat) {
+  if (!farmStat || typeof farmStat !== "object") return null;
+  const p = farmStat.province;
+  if (!p) {
+    // 未选省份：给一条说明行，不整块消失（口径与 alerts 一致）。
+    const box = el("div", "soil-profile");
+    const head = el("div", "soil-profile__head");
+    head.append(
+      el("span", "soil-profile__title", "省级农情"),
+      el("span", "soil-profile__hint", farmStat.source || ""),
+    );
+    const list = el("dl", "soil-profile__rows");
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, "状态"), el("dd", undefined, farmStat.note || "未选择省份"));
+    list.append(row);
+    box.append(head, list);
+    return box;
+  }
+
+  const rows = [
+    ["主栽作物", (p.mainCrops || []).join("、") || "—"],
+    [
+      "播种面积（千公顷）",
+      (p.sownArea || []).map((s) => `${s.crop} ${s.value ?? "—"}`).join("；") || "—",
+    ],
+    [
+      "产量（万吨）",
+      (p.output || []).map((s) => `${s.crop} ${s.value ?? "—"}`).join("；") || "—",
+    ],
+    ["当前农时", p.seasonNote || "—"],
+  ];
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", `省级农情（${p.province}）`),
+    el("span", "soil-profile__hint", `${farmStat.source || ""} · ${farmStat.dataYear || ""} 口径`),
+  );
+  const list = el("dl", "soil-profile__rows");
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  if (farmStat.note) {
+    const note = el("div", "soil-profile__hint");
+    note.textContent = `※ ${farmStat.note}`;
+    list.append(note);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 农产品批发价格指数（第 16 项）：pfsc.agri.cn 当日指数与环比。
+ * 品种级历史走势无公开接口（实测日期参数不生效），因此不冒充"走势"，
+ * 只展示指数值与环比；抓取失败（error 非空）时展示「没查到」。
+ */
+function renderMarket(market) {
+  if (!market || typeof market !== "object") return null;
+  const items = Array.isArray(market.items) ? market.items : [];
+  const headline = market.headline || null;
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  const dateLabel = headline && headline.date ? ` · ${headline.date}` : "";
+  head.append(
+    el("span", "soil-profile__title", "农产品批发价格指数"),
+    el("span", "soil-profile__hint", `${market.source || "农业农村部信息中心"}${dateLabel}`),
+  );
+  const list = el("dl", "soil-profile__rows");
+
+  if (!headline && items.length === 0) {
+    // 上游失败：仍渲染这一块，如实说明（与病虫情报的降级口径一致）。
+    const row = el("div", "soil-profile__rowitem");
+    row.append(
+      el("dt", undefined, "状态"),
+      el("dd", undefined, market.error ? `未获取到指数：${market.error}` : "暂无指数数据"),
+    );
+    list.append(row);
+    box.append(head, list);
+    return box;
+  }
+
+  if (headline) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, headline.name), el("dd", undefined, formatIndexValue(headline)));
+    list.append(row);
+  }
+
+  const shown = items.slice(0, 8);
+  for (const item of shown) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, item.name), el("dd", undefined, formatIndexValue(item)));
+    list.append(row);
+  }
+  if (items.length > shown.length) {
+    const more = el("div", "soil-profile__hint");
+    more.textContent = `※ 其余 ${items.length - shown.length} 项细分指数未展开。`;
+    list.append(more);
+  }
+  if (market.note) {
+    const note = el("div", "soil-profile__hint");
+    note.textContent = `※ ${market.note}`;
+    list.append(note);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/** 指数行文本：当日值 + 环比（以上期值为基数，缺测显示 —）。 */
+function formatIndexValue(item) {
+  if (typeof item.value !== "number" || !Number.isFinite(item.value)) return "—";
+  const text = item.value.toFixed(2);
+  const previous = typeof item.previous === "number" && Number.isFinite(item.previous) ? item.previous : null;
+  if (previous === null || previous <= 0) return text;
+  const change = ((item.value - previous) / previous) * 100;
+  if (!Number.isFinite(change) || Math.abs(change) < 0.05) return `${text}（持平）`;
+  const sign = change > 0 ? "+" : "";
+  return `${text}（环比 ${sign}${change.toFixed(1)}%）`;
+}
+
+/**
+ * 农资参考价与补贴政策（第 17 项）：静态整理的公示口径（无公开 API）。
+ * 仅作公示、不构成推荐；补贴按「全国性 + 所选省份」展示，未选省份时只列全国性政策。
+ */
+function renderAgriInput(agriInput) {
+  if (!agriInput || typeof agriInput !== "object") return null;
+  const inputs = Array.isArray(agriInput.inputs) ? agriInput.inputs : [];
+  const subsidies = Array.isArray(agriInput.subsidies) ? agriInput.subsidies : [];
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  const scope = agriInput.province ? `含${agriInput.province}省级政策` : "未选省份，仅全国性政策";
+  head.append(
+    el("span", "soil-profile__title", "农资与补贴"),
+    el("span", "soil-profile__hint", `${scope} · 静态整理`),
+  );
+  const list = el("dl", "soil-profile__rows");
+
+  if (inputs.length > 0) {
+    const value = inputs
+      .slice(0, 6)
+      .map((it) => `${it.name} ${formatInputPrice(it)}`)
+      .join("；");
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, "农资参考价"), el("dd", undefined, value));
+    list.append(row);
+  }
+
+  if (subsidies.length > 0) {
+    const shown = subsidies.slice(0, 8);
+    for (const policy of shown) {
+      const row = el("div", "soil-profile__rowitem");
+      row.append(
+        el("dt", undefined, policy.name || "政策"),
+        el("dd", undefined, `${policy.scope || ""} · ${policy.summary || ""}（${policy.year || ""}）`),
+      );
+      list.append(row);
+    }
+    if (subsidies.length > shown.length) {
+      const more = el("div", "soil-profile__hint");
+      more.textContent = `※ 其余 ${subsidies.length - shown.length} 项政策未展开。`;
+      list.append(more);
+    }
+  }
+
+  const note = el("div", "soil-profile__hint");
+  note.textContent = `※ 来源：${agriInput.source || "公开文件静态整理"}；以官方正式文件为准，仅公示、不构成推荐。`;
+  list.append(note);
+  box.append(head, list);
+  return box;
+}
+
+/** 农资价格文本：数字 + 单位 + 时点；缺测显示 —。 */
+function formatInputPrice(item) {
+  if (typeof item.price !== "number" || !Number.isFinite(item.price)) return "—";
+  const unit = item.unit || "";
+  const period = item.period ? `（${item.period}）` : "";
+  return `${item.price}${unit}${period}`;
+}
+
+/**
+ * 所选作物成本收益参考（第 16 项后半）：发改委成本收益汇编公开口径的
+ * 全国平均量级（非分省值），切换作物后随 advisory 响应同步更新。
+ */
+function renderCropEconomy(cropEconomy, cropName) {
+  if (!cropEconomy || typeof cropEconomy !== "object") return null;
+  const entry = cropEconomy.entry || null;
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", `成本收益参考（${cropName || "所选作物"}）`),
+    el("span", "soil-profile__hint", cropEconomy.source || ""),
+  );
+  const list = el("dl", "soil-profile__rows");
+
+  if (!entry) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, "状态"), el("dd", undefined, cropEconomy.note || "暂无参考数据"));
+    list.append(row);
+    box.append(head, list);
+    return box;
+  }
+
+  const rows = [
+    ["每亩产量", typeof entry.yieldPerMu === "number" ? `${Math.round(entry.yieldPerMu)} 公斤` : "—"],
+    ["每亩总成本", typeof entry.costPerMu === "number" ? `${Math.round(entry.costPerMu)} 元` : "—"],
+    ["每亩净利润", typeof entry.profitPerMu === "number" ? `${Math.round(entry.profitPerMu)} 元` : "—"],
+    ["口径年份", entry.dataYear || "—"],
+  ];
+  for (const [label, value] of rows) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, label), el("dd", undefined, value));
+    list.append(row);
+  }
+  if (cropEconomy.note) {
+    const note = el("div", "soil-profile__hint");
+    note.textContent = `※ ${cropEconomy.note}`;
+    list.append(note);
+  }
+  box.append(head, list);
+  return box;
+}
+
+/**
+ * 农业气象专报（第 13 项）：中央气象台全国级最新一期专报 + 相关产品入口。
+ * 全国级产品无法按区县过滤（页脚口径说明）；抓取失败（error 非空）时展示
+ * 「未获取到专报」而不是不渲染，与预警信号的降级口径一致。
+ */
+function renderReport(report) {
+  if (!report || typeof report !== "object") return null;
+  if (report.error && !report.title) return null;
+
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "农业气象专报（全国）"),
+    el("span", "soil-profile__hint", report.source || "中央气象台"),
+  );
+  const list = el("dl", "soil-profile__rows");
+
+  if (report.error) {
+    const row = el("div", "soil-profile__rowitem");
+    row.append(el("dt", undefined, "状态"), el("dd", undefined, `未获取到专报：${report.error}`));
+    list.append(row);
+  } else {
+    const titleRow = el("div", "soil-profile__rowitem");
+    const link = document.createElement("a");
+    link.href = report.url || "#";
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = report.title || "全国农业气象影响预报与评估";
+    const dd = el("dd", undefined, "");
+    dd.append(link);
+    titleRow.append(el("dt", undefined, "最新一期"), dd);
+    list.append(titleRow);
+    if (report.issueDate) {
+      const dateRow = el("div", "soil-profile__rowitem");
+      dateRow.append(el("dt", undefined, "签发日期"), el("dd", undefined, report.issueDate));
+      list.append(dateRow);
+    }
+    if (report.summary) {
+      const sumRow = el("div", "soil-profile__rowitem");
+      sumRow.append(el("dt", undefined, "内容摘要"), el("dd", undefined, report.summary));
+      list.append(sumRow);
+    }
+  }
+
+  // 相关产品（10cm 墒情图、周报、月报）：外链列表，不在本站内嵌外域图片。
+  const products = Array.isArray(report.products) ? report.products : [];
+  if (products.length > 0) {
+    const row = el("div", "soil-profile__rowitem");
+    const dd = el("dd", undefined, "");
+    const line = el("div", "soil-profile__hint");
+    line.textContent = "相关产品：";
+    for (const p of products.slice(0, 6)) {
+      const a = document.createElement("a");
+      a.href = p.url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = p.title;
+      a.style.marginRight = "8px";
+      line.append(a, " ");
+    }
+    dd.append(line);
+    row.append(el("dt", undefined, "延伸阅读"), dd);
+    list.append(row);
+  }
+
+  box.append(head, list);
+  return box;
+}
+
+/** 集合成员分布行：最小 –（中位）– 最大；任一缺测为 "—"。 */function renderSpread(p) {
+  const min = typeof p.membersMin === "number" && Number.isFinite(p.membersMin) ? p.membersMin : null;
+  const med = typeof p.membersMedian === "number" && Number.isFinite(p.membersMedian) ? p.membersMedian : null;
+  const max = typeof p.membersMax === "number" && Number.isFinite(p.membersMax) ? p.membersMax : null;
+  if (min === null || max === null) return "—";
+  const memberNote = typeof p.memberCount === "number" && p.memberCount > 0 ? `${p.memberCount} 个成员` : "";
+  return `${min.toFixed(1)} –${med !== null ? ` ${med.toFixed(1)}（中位） –` : ""} ${max.toFixed(1)} mm${memberNote ? `（${memberNote}）` : ""}`;
+}
+
+/** 版本对比行：diff 为 null（同版或首次）时给出说明而不是数值。 */
+function renderPrevious(previous) {
+  if (!previous || typeof previous !== "object") return "本版为首次计算，暂无上一版可比";
+  const d = previous.diff;
+  if (typeof d !== "number" || !Number.isFinite(d)) return "与上一版间隔不足，视为同版";
+  const dir = d > 0 ? "较上一版偏多" : d < 0 ? "较上一版偏少" : "与上一版持平";
+  return `${dir} ${Math.abs(d).toFixed(1)} mm（上一版 ${previous.precip7d.toFixed(1)} mm，约 ${previous.ageHours.toFixed(0)} 小时前）`;
+}
+
+/** 降级模式（集合上游不可用、仅上一版）：一行提示，不展示空数值行。 */
+function renderConfidenceDegraded(confidence) {
+  const previous = confidence.previous;
+  const box = el("div", "soil-profile");
+  const head = el("div", "soil-profile__head");
+  head.append(
+    el("span", "soil-profile__title", "预报可信度（预报不稳定）"),
+    el("span", "soil-profile__hint", confidence.source || "Open-Meteo Ensemble"),
+  );
+  const list = el("dl", "soil-profile__rows");
+  const row = el("div", "soil-profile__rowitem");
+  row.append(
+    el("dt", undefined, "上一版参考"),
+    el("dd", undefined, `上一版 7 天累计降水 ${previous.precip7d.toFixed(1)} mm（约 ${previous.ageHours.toFixed(0)} 小时前）`),
+  );
+  list.append(row);
+  if (confidence.unstableReason) {
+    const warn = el("div", "soil-profile__hint");
+    warn.textContent = `⚠ ${confidence.unstableReason}`;
+    list.append(warn);
+  }
+  box.append(head, list);
+  return box;
 }
 
 function renderNotices(data) {
@@ -1032,7 +1721,14 @@ function renderSources(data) {
     ["气象与土壤数据", `${source.weather || "Open-Meteo"}（${source.license || "CC BY 4.0"}）`],
     ["空气质量数据", "Open-Meteo Air Quality API（模式估算，非监测站实测）"],
     ["官方灾害预警", "中央气象台公开预警列表及官方原文"],
-    ["本次取数方式", source.cache === "HIT" ? "命中 1 小时缓存" : "实时请求上游接口"],
+    ["本次取数方式",
+      source.cache === "HIT"
+        ? "命中 1 小时缓存"
+        : source.cache === "STALE"
+          ? source.degraded
+            ? "上游失败，返回兜底缓存数据"
+            : "缓存已过期，返回旧数据（后台刷新中）"
+          : "实时请求上游接口"],
     ["变量完整度", TIER_LABELS[source.variableTier] || source.variableTier || "—"],
     ["地区反查", "OpenStreetMap（Nominatim / Photon）"],
     ["城市检索", "Open-Meteo Geocoding API"],
@@ -1142,10 +1838,12 @@ function formatDateTime(iso, timeZone) {
     minute: "2-digit",
     hour12: false,
   };
+  // 第 21 项：未显式传时区时兜底用北京时间（东八区），不随访问者本地时区漂移；
+  // 显式传入的 location.timezone 优先（国内数据参考地即 Asia/Shanghai，同一口径）。
   try {
-    return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: timeZone || undefined }).format(date);
+    return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: timeZone || "Asia/Shanghai" }).format(date);
   } catch {
-    return new Intl.DateTimeFormat("zh-CN", options).format(date);
+    return new Intl.DateTimeFormat("zh-CN", { ...options, timeZone: "Asia/Shanghai" }).format(date);
   }
 }
 
@@ -1180,6 +1878,7 @@ function openCitySheet() {
   els.sheet.hidden = false;
   els.sheetResults.replaceChildren();
   els.sheetHint.textContent = "定位不准时，可在此手动指定位置；选择结果会保存在本机浏览器中。";
+  fillProvinceOptions();
 
   // 打开期间锁住背景滚动，避免双层滚动（面板内 .results 已自己滚动）。
   document.body.style.overflow = "hidden";
@@ -1211,10 +1910,18 @@ async function searchCity(query) {
   els.sheetHint.textContent = "搜索中…";
   els.sheetResults.replaceChildren();
 
+  // 选过省/地市后，把搜索压在地市附近（过滤跨省同名区县）。
+  const biasQuery = cascadeAnchor
+    ? `&lat=${cascadeAnchor.lat}&lon=${cascadeAnchor.lon}`
+    : "";
+
   try {
-    const response = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`, {
-      headers: { accept: "application/json" },
-    });
+    const response = await apiFetch(
+      `/api/geocode?q=${encodeURIComponent(query)}${biasQuery}`,
+      {
+        headers: { accept: "application/json" },
+      },
+    );
     const data = await response.json();
     if (token !== searchToken) return;
 
@@ -1229,15 +1936,77 @@ async function searchCity(query) {
       return;
     }
 
-    els.sheetHint.textContent = "点击选择要使用的位置：";
-    els.sheetResults.replaceChildren(...results.map(renderSearchResult));
+    els.sheetHint.textContent = cascadeAnchor
+      ? `在 ${cascadeAnchor.region} ${cascadeAnchor.name} 附近找到以下地点：`
+      : "点击选择要使用的位置：";
+    els.sheetResults.replaceChildren(...results.map((item) => renderSearchResult(item, query)));
   } catch {
     if (token !== searchToken) return;
     els.sheetHint.textContent = "网络异常，搜索失败，请稍后重试。";
   }
 }
 
-function renderSearchResult(result) {
+/* ---------- 三级位置选择（省 → 地市 → 区县搜索） ---------- */
+
+/** 全国省地市数据（public/china-divisions.js 内置，无网络请求）。 */
+const DIVISIONS = (typeof window !== "undefined" && window.CHINA_DIVISIONS) || {};
+
+/** 地市选择后待区县搜索的锚点（{name, region, lat, lon}）；null 表示尚未选地市。 */
+let cascadeAnchor = null;
+
+function fillProvinceOptions() {
+  if (!els.provinceSelect) return;
+  const names = Object.keys(DIVISIONS);
+  if (els.provinceSelect.options.length > 1) return; // 已填充
+  for (const province of names) {
+    const option = document.createElement("option");
+    option.value = province;
+    option.textContent = province;
+    els.provinceSelect.append(option);
+  }
+}
+
+function onProvinceChange() {
+  if (!els.provinceSelect || !els.citySelect) return;
+  const province = els.provinceSelect.value;
+  cascadeAnchor = null;
+  els.citySelect.replaceChildren();
+  if (!province || !DIVISIONS[province]) {
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "先选省份";
+    els.citySelect.append(none);
+    els.citySelect.disabled = true;
+    return;
+  }
+  for (const [name, lat, lon] of DIVISIONS[province].cities) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    els.citySelect.append(option);
+  }
+  els.citySelect.disabled = false;
+}
+
+function onCityChange() {
+  if (!els.provinceSelect || !els.citySelect || !els.sheetResults) return;
+  const province = els.provinceSelect.value;
+  const city = els.citySelect.value;
+  if (!province || !city) return;
+  const entry = DIVISIONS[province] && DIVISIONS[province].cities.find(([n]) => n === city);
+  if (!entry) return;
+  const [name, lat, lon] = entry;
+  cascadeAnchor = { name, region: province, lat, lon };
+
+  // 选定地市即直接采用该位置（市级坐标，区县级精度请用搜索框补区县名）。
+  state.location = { name, region: province, lat, lon };
+  writeJson(STORAGE_KEYS.location, state.location);
+  closeCitySheet();
+  showToast(`已切换到 ${province} ${name}`);
+  load();
+}
+
+function renderSearchResult(result, query) {
   const item = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
@@ -1292,6 +2061,11 @@ function handleDevicePosition(position) {
   const lon = Number(coords.longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
     els.sheetHint.textContent = "拿到的位置不完整，请手动搜索城市。";
+    return;
+  }
+  // (0, 0) 是 Null Island：部分设备在 GPS 定位失败时会返回这个占位坐标，不当位置用。
+  if (lat === 0 && lon === 0) {
+    els.sheetHint.textContent = "定位失败，请手动搜索城市。";
     return;
   }
 
@@ -1496,6 +2270,8 @@ function bindEvents() {
   });
 
   els.useDevice.addEventListener("click", useDeviceLocation);
+  if (els.provinceSelect) els.provinceSelect.addEventListener("change", onProvinceChange);
+  if (els.citySelect) els.citySelect.addEventListener("change", onCityChange);
 }
 
 /** 支持用 ?lat=&lon=&city=&sowing= 直接指定位置与播种期，方便测试与分享。 */
@@ -1507,6 +2283,8 @@ function applyUrlLocation() {
   const lon = Number(params.get("lon"));
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
   if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
+  // (0, 0) 是 Null Island（几内亚湾海面）：GPS/分享参数失败的典型返回值，不是有效位置。
+  if (lat === 0 && lon === 0) return;
   state.location = {
     name: (params.get("city") || "").trim() || "手动位置",
     region: (params.get("region") || "").trim(),
@@ -1550,15 +2328,41 @@ function syncSowingInput(selection) {
   if (els.sowingClear) els.sowingClear.hidden = !state.sowing;
 }
 
-/** 拉取作物目录并动态生成分组下拉框，避免 HTML 与 crops.ts 双份维护。 */
+/** 作物目录本地缓存有效期：与服务端 /api/crops 的缓存 TTL（1 天）对齐。 */
+const CROP_CATALOG_TTL_MS = 86_400_000;
+
+function readCachedCropCatalog() {
+  const value = readJson(STORAGE_KEYS.cropCatalog);
+  if (!value || typeof value !== "object") return null;
+  const savedAt = Number(value.savedAt);
+  if (!Number.isFinite(savedAt) || Date.now() - savedAt > CROP_CATALOG_TTL_MS) return null;
+  if (!Array.isArray(value.crops) || !Array.isArray(value.groups)) return null;
+  return value;
+}
+
+/**
+ * 拉取作物目录并动态生成分组下拉框，避免 HTML 与 crops.ts 双份维护。
+ * 目录变化很慢：先读 localStorage（与服务端 1 天 TTL 对齐），
+ * 未过期不再请求 /api/crops —— 常规页面加载只剩 1 次 /api/advisory 请求。
+ * 失败时保留"自动"选项，页面仍可用自动模式。
+ */
 async function loadCropCatalog() {
+  const cached = readCachedCropCatalog();
+  if (cached) {
+    cropCatalog = cached.crops.filter((item) => item && typeof item.id === "string");
+    cropMeta = new Map(cropCatalog.map((item) => [item.id, item]));
+    renderCropOptions(cached.groups);
+    return;
+  }
   try {
-    const response = await fetch("/api/crops", { headers: { accept: "application/json" } });
+    const response = await apiFetch("/api/crops", { headers: { accept: "application/json" } });
     const data = await response.json();
     if (!data || data.ok !== true || !Array.isArray(data.crops)) return;
     cropCatalog = data.crops.filter((item) => item && typeof item.id === "string");
     cropMeta = new Map(cropCatalog.map((item) => [item.id, item]));
-    renderCropOptions(Array.isArray(data.groups) ? data.groups : []);
+    const groups = Array.isArray(data.groups) ? data.groups : [];
+    renderCropOptions(groups);
+    writeJson(STORAGE_KEYS.cropCatalog, { savedAt: Date.now(), groups, crops: cropCatalog });
   } catch {
     // 目录加载失败时保留“自动”选项，页面仍可用自动模式。
   }

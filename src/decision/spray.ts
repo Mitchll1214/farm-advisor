@@ -23,6 +23,12 @@ const HUMIDITY_LOW = 40;
 const HUMIDITY_HIGH = 92;
 const PROB_BLOCK = 70;
 const RAIN_NEXT6_BLOCK = 1;
+/** 逆温判定：地表 0cm 温度比 2m 气温低 0.8℃ 以上视为近地逆温（雾滴悬浮、扩散差）。 */
+const INVERSION_DROP = 0.8;
+/** 低空风切变判定：80m 与 10m 风速差超过该值时雾滴沉积轨迹不稳。 */
+const SHEAR_DROP = 4;
+/** 授粉昆虫活动近似条件：虫媒作物 + 3–10 月 + 9–16 时 + 气温 ≥ 15℃ + 风速 ≤ 4 m/s。 */
+const POLLINATOR_CROPS = new Set(["rapeseed", "apple", "tomato"]);
 /** 窗口至少要满足的分数与时长，避免把"勉强能喷"的碎片时段推给用户。 */
 const MIN_WINDOW_SCORE = 45;
 const MIN_SINGLE_HOUR_SCORE = 85;
@@ -36,6 +42,12 @@ interface HourScore {
   temp: number;
   humidity: number;
   vpd: number;
+  /** 该小时存在疑似近地逆温（地表温度低于 2m 气温 0.8℃ 以上）。 */
+  inversion: boolean;
+  /** 该小时低空风切变偏强（80m 与 10m 风速差 > 4 m/s）。 */
+  shear: boolean;
+  /** 该小时为虫媒作物的授粉昆虫活跃时段（近似判定）。 */
+  pollinator: boolean;
 }
 
 interface SprayWindow {
@@ -61,7 +73,18 @@ function scoreHour(ctx: AdvisoryContext, index: number): HourScore {
   const probability = hourly.precipProbability[index];
   const et0 = hourly.et0[index];
   const vpd = hourly.vpd[index];
-  const base = { index, wind, temp, humidity, vpd };
+  const soilTemp0 = hourly.soilTemperature0[index];
+  const wind80 = hourly.wind80[index];
+  const base = {
+    index,
+    wind,
+    temp,
+    humidity,
+    vpd,
+    inversion: false,
+    shear: false,
+    pollinator: false,
+  };
 
   if (!isValid(hour)) return { ...base, score: 0, blocked: "时间数据缺失" };
   if (hour < DAY_START || hour > DAY_END) {
@@ -107,7 +130,40 @@ function scoreHour(ctx: AdvisoryContext, index: number): HourScore {
   }
   if (isValid(et0) && et0 > 0.35) score -= 10;
 
-  return { ...base, score: clamp(Math.round(score), 0, 100), blocked: null };
+  // 第 18 项扣分一：近地逆温（地表 0cm 温度低于 2m 气温 0.8℃ 以上）。
+  // 逆温层抑制雾滴扩散并促发飘移热点，清晨逆温最常见；仅扣分不硬排除，
+  // 因为 0cm 地温是模式量，与站点观测存在偏差。
+  const inversion = isValid(soilTemp0) && temp - soilTemp0 > INVERSION_DROP;
+  if (inversion) score -= 10;
+
+  // 第 18 项扣分二：低空风切变（80m 与 10m 风速差 > 4 m/s）。
+  // 切变强时雾滴在沉降过程中被不同高度的风带偏，沉积不均。
+  const shear = isValid(wind80) && wind80 - wind > SHEAR_DROP;
+  if (shear) score -= 8;
+
+  // 第 18 项扣分三：授粉昆虫活动时段（虫媒作物近似判定）。
+  // 蜜蜂等授粉昆虫在 3–10 月、9–16 时、气温 ≥ 15℃、风速 ≤ 4 m/s 时活跃；
+  // 花期施药对蜂群高毒，此时段重扣，用户可自行权衡（不硬排除）。
+  const month = Number(time.slice(5, 7));
+  const pollinator =
+    POLLINATOR_CROPS.has(ctx.crop.id) &&
+    Number.isFinite(month) &&
+    month >= 3 &&
+    month <= 10 &&
+    hour >= 9 &&
+    hour <= 16 &&
+    temp >= 15 &&
+    wind <= 4;
+  if (pollinator) score -= 15;
+
+  return {
+    ...base,
+    inversion,
+    shear,
+    pollinator,
+    score: clamp(Math.round(score), 0, 100),
+    blocked: null,
+  };
 }
 
 export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
@@ -157,6 +213,26 @@ export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
   }
   const mainBlocker = [...blockedReasons.entries()].sort((a, b) => b[1] - a[1])[0];
 
+  // 第 18 项：首选窗口内逆温 / 风切变 / 授粉时段的小时数（供指标与说明引用）。
+  const inversionHours = hours.filter((item) => item.inversion).length;
+  const shearHours = hours.filter((item) => item.shear).length;
+  const pollinatorHours = hours.filter((item) => item.pollinator).length;
+  const bestInversionHours = best
+    ? hours
+        .filter((item) => item.inversion && item.index >= best.startIndex && item.index <= best.endIndex)
+        .length
+    : 0;
+  const bestShearHours = best
+    ? hours
+        .filter((item) => item.shear && item.index >= best.startIndex && item.index <= best.endIndex)
+        .length
+    : 0;
+  const bestPollinatorHours = best
+    ? hours
+        .filter((item) => item.pollinator && item.index >= best.startIndex && item.index <= best.endIndex)
+        .length
+    : 0;
+
   const metrics = best
     ? [
         {
@@ -168,6 +244,11 @@ export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
         { label: "窗口平均气温", value: fmt(best.temp, 1, "℃") },
         { label: "窗口平均湿度", value: fmt(best.humidity, 0, "%") },
         { label: "窗口平均 VPD", value: fmt(best.vpd, 2, "kPa") },
+        { label: "逆温风险小时", value: `${bestInversionHours} h（48h 内 ${inversionHours} h）` },
+        { label: "风切变偏强小时", value: `${bestShearHours} h（48h 内 ${shearHours} h）` },
+        ...(POLLINATOR_CROPS.has(ctx.crop.id)
+          ? [{ label: "授粉活跃时段小时", value: `${bestPollinatorHours} h（48h 内 ${pollinatorHours} h）` }]
+          : []),
         { label: "未来 48h 候选窗口", value: `${windows.length} 个` },
       ]
     : [
@@ -175,7 +256,20 @@ export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
         { label: "主要限制因素", value: mainBlocker ? mainBlocker[0] : "气象条件不满足作业要求" },
       ];
 
-  const conditionText = `判定条件：风速 ≤ ${WIND_BLOCK} m/s、阵风 ≤ ${GUST_BLOCK} m/s、无降水且未来 6 小时雨量 < ${RAIN_NEXT6_BLOCK} mm、气温 ${TEMP_MIN}–${TEMP_MAX} ℃、降水概率 ≤ ${PROB_BLOCK}%，作业时段限 ${DAY_START}:00–${DAY_END}:00；VPD 作为蒸发与飘移的扣分项（>2.5 kPa 或 <0.4 kPa 降分）。`;
+  const conditionText = `判定条件：风速 ≤ ${WIND_BLOCK} m/s、阵风 ≤ ${GUST_BLOCK} m/s、无降水且未来 6 小时雨量 < ${RAIN_NEXT6_BLOCK} mm、气温 ${TEMP_MIN}–${TEMP_MAX} ℃、降水概率 ≤ ${PROB_BLOCK}%，作业时段限 ${DAY_START}:00–${DAY_END}:00；VPD（>2.5 kPa 或 <0.4 kPa 降分）、近地逆温（地表温度低于 2m 气温 ${INVERSION_DROP} ℃ 以上扣 10 分）、低空风切变（80m 与 10m 风速差 > ${SHEAR_DROP} m/s 扣 8 分）${POLLINATOR_CROPS.has(ctx.crop.id) ? "、授粉昆虫活跃时段（虫媒作物花期 9–16 时气温 ≥15 ℃ 扣 15 分）" : ""}均作为扣分项计入适宜度。`;
+
+  // 第 18 项：把 48h 内的新扣分项命中情况写进 reason，让用户知道分数为何被压低。
+  const extraNotes: string[] = [];
+  if (inversionHours > 0) {
+    extraNotes.push(`48h 内约 ${inversionHours} 小时存在疑似近地逆温（以地表温度与 2m 气温差判定，清晨居多）`);
+  }
+  if (shearHours > 0) {
+    extraNotes.push(`${shearHours} 小时低空风切变偏强（80m 与 10m 风速差 > ${SHEAR_DROP} m/s）`);
+  }
+  if (pollinatorHours > 0) {
+    extraNotes.push(`${pollinatorHours} 小时为授粉昆虫活跃时段`);
+  }
+  const extraText = extraNotes.length > 0 ? `注意：${extraNotes.join("；")}。` : "";
 
   if (!best) {
     const level: AdviceLevel = "warn";
@@ -184,12 +278,13 @@ export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
       category: "喷洒窗口",
       level,
       headline: "未来 48 小时没有适合作业的喷洒窗口",
-      reason: `${conditionText}未来 48 小时逐小时评估后没有满足条件的连续时段${mainBlocker ? `，主要限制因素是「${mainBlocker[0]}」（占 ${mainBlocker[1]} 小时）` : ""}。`,
+      reason: `${conditionText}未来 48 小时逐小时评估后没有满足条件的连续时段${mainBlocker ? `，主要限制因素是「${mainBlocker[0]}」（占 ${mainBlocker[1]} 小时）` : ""}。${extraText}`,
       actions: [
         "暂缓喷药，等风速降低或无雨时段再安排作业",
         "确需作业时改用抗飘移喷头、降低喷头高度并加大雾滴粒径",
         "雨后重新评估药效，必要时按标签要求补喷",
         "优先处理病虫害已达防治指标的地块，其余地块可延后",
+        "配药前核对农业农村部现行禁用农药名录及本省限用规定，以官方名录为准",
       ],
       metrics,
     });
@@ -227,7 +322,7 @@ export function sprayAdvice(ctx: AdvisoryContext): AdviceCard {
     category: "喷洒窗口",
     level,
     headline,
-    reason: `${conditionText}未来 48 小时筛出 ${windows.length} 个候选窗口，推荐时段：${windowText}。首选窗口平均风速 ${fmt(best.wind, 1, "m/s")}、气温 ${fmt(best.temp, 1, "℃")}、相对湿度 ${fmt(best.humidity, 0, "%")}、VPD ${fmt(best.vpd, 2, "kPa")}。`,
+    reason: `${conditionText}未来 48 小时筛出 ${windows.length} 个候选窗口，推荐时段：${windowText}。首选窗口平均风速 ${fmt(best.wind, 1, "m/s")}、气温 ${fmt(best.temp, 1, "℃")}、相对湿度 ${fmt(best.humidity, 0, "%")}、VPD ${fmt(best.vpd, 2, "kPa")}。${extraText}`,
     actions: [
       "选择清晨露水干后或傍晚作业，此时风速低、蒸发损失小",
       "核查下风向 100 m 内有无敏感作物、水源、蜂场与居民点",
