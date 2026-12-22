@@ -1151,14 +1151,59 @@ function formatDateTime(iso, timeZone) {
 
 /* ---------- 城市选择 ---------- */
 
+/**
+ * 移动端软键盘自适应：iOS Safari 上键盘弹出只收缩 visualViewport，dvh/布局视口都不变，
+ * 底部对齐的面板会被顶出屏幕。这里监听 visualViewport 尺寸，把「可视高度占窗口高度的
+ * 百分比」写到面板的 --sheet-vvh（CSS 钩子 [data-vvh] 用它压 max-height），键盘收起
+ * （比例回到接近 100）后移除钩子，恢复 88dvh 上限。
+ */
+function syncSheetViewport() {
+  const panel = els.sheet && els.sheet.querySelector(".sheet__panel");
+  if (!panel) return;
+  const vv = window.visualViewport;
+  if (!vv) return;
+
+  // 键盘弹出时 visualViewport.height 明显小于 window.innerHeight（后者是含键盘的布局视口）。
+  const ratio = (vv.height / window.innerHeight) * 100;
+  if (ratio < 90) {
+    panel.dataset.vvh = "";
+    panel.style.setProperty("--sheet-vvh", ratio.toFixed(1));
+  } else {
+    delete panel.dataset.vvh;
+    panel.style.removeProperty("--sheet-vvh");
+  }
+}
+
+let sheetViewportHandler = null;
+
 function openCitySheet() {
   els.sheet.hidden = false;
   els.sheetResults.replaceChildren();
   els.sheetHint.textContent = "定位不准时，可在此手动指定位置；选择结果会保存在本机浏览器中。";
+
+  // 打开期间锁住背景滚动，避免双层滚动（面板内 .results 已自己滚动）。
+  document.body.style.overflow = "hidden";
+
+  if (window.visualViewport) {
+    sheetViewportHandler = syncSheetViewport;
+    window.visualViewport.addEventListener("resize", syncSheetViewport);
+    syncSheetViewport();
+  }
 }
 
 function closeCitySheet() {
   els.sheet.hidden = true;
+  document.body.style.overflow = "";
+
+  if (window.visualViewport && sheetViewportHandler) {
+    window.visualViewport.removeEventListener("resize", sheetViewportHandler);
+    sheetViewportHandler = null;
+  }
+  const panel = els.sheet && els.sheet.querySelector(".sheet__panel");
+  if (panel) {
+    delete panel.dataset.vvh;
+    panel.style.removeProperty("--sheet-vvh");
+  }
 }
 
 async function searchCity(query) {

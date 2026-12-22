@@ -1757,9 +1757,16 @@ a {
 .sheet__panel {
   position: relative;
   width: min(34rem, 100%);
+  /* dvh：iOS 安卓软键盘弹出/收起时动态视口高度会实时收缩，避免 88vh 把面板顶出屏幕。
+     旧浏览器回退 svh，再回退 vh（桌面键盘场景不受影响）。 */
+  max-height: 88dvh;
+  max-height: 88svh;
   max-height: 88vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden; /* 滚动职责交给 .results 列表，面板整体不滚 */
   padding: var(--space-lg);
+  padding-bottom: calc(var(--space-lg) + env(safe-area-inset-bottom));
   border: var(--rule-hair) solid var(--rule);
   border-bottom: none;
   border-radius: var(--radius-card) var(--radius-card) 0 0;
@@ -1779,6 +1786,27 @@ a {
   }
 }
 
+/* 键盘弹出（视觉视口收缩）时把面板压到可视区内：JS 用 visualViewport 把可视高度写到
+   --sheet-vh，键盘收起后写回 100；不动 transform，避免与 sheet-in 动画打架。 */
+.sheet__panel[data-vvh] {
+  max-height: calc(var(--sheet-vvh, 100) * 1dvh);
+  max-height: calc(var(--sheet-vvh, 100) * 1svh);
+}
+
+/* 结果列表独占剩余空间：键盘弹出或结果很多时，只滚这里，搜索框与操作按钮始终可达。 */
+.results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 0 var(--space-md);
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
 @media (min-width: 45rem) {
   .sheet {
     align-items: center;
@@ -1787,11 +1815,21 @@ a {
   .sheet__panel {
     border: var(--rule-hair) solid var(--rule);
     border-radius: var(--radius-card);
+    /* 桌面为居中模态：软键盘场景基本不存在，data-vvh 钩子不生效，
+       且底部无需安全区，恢复对称 padding。 */
+    padding-bottom: var(--space-lg);
+  }
+
+  .sheet__panel[data-vvh] {
+    max-height: 88dvh;
+    max-height: 88svh;
+    max-height: 88vh;
   }
 }
 
 .sheet__head {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
@@ -1829,22 +1867,21 @@ a {
 
 .sheet__search {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-xs);
 }
 
+/* iOS Safari：输入框字号 < 16px 时聚焦会强制放大整个页面，弹窗内保持 16px。 */
+.sheet__search .input {
+  font-size: 1rem;
+}
+
 .sheet__hint {
+  flex: none;
   margin: var(--space-sm) 0 var(--space-xs);
   font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-.results {
-  margin: 0 0 var(--space-md);
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
 }
 
 .results li button {
@@ -1861,7 +1898,9 @@ a {
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
-  white-space: nowrap;
+  /* 长地名/坐标串换行而不是溢出（long-token-wrapping：结果副行含经纬度长 token） */
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: background-color var(--dur-short) var(--ease-out);
 }
@@ -1885,6 +1924,7 @@ a {
 
 .sheet__actions {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-xs);
 }
